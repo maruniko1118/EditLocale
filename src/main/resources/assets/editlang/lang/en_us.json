@@ -14,6 +14,8 @@
   "screen.editlang.status.registered": "Registered key: edit the translation below.",
   "screen.editlang.status.unregistered": "Unregistered key: ready for translation.",
   "screen.editlang.status.empty_error": "Translation cannot be empty.",
-  "screen.editlang.status.api_not_ready": "API translation will be connected in the next step.",
+  "screen.editlang.status.translating": "Translating via API...",
+  "screen.editlang.status.api_done": "Translation received. Press Enter or Save to apply.",
+  "screen.editlang.status.api_error": "API error: %s",
   "screen.editlang.status.settings_not_ready": "Settings screen will be connected in the next step."
 }

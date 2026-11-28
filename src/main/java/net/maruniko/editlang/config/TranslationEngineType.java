@@ -1,6 +1,7 @@
 package net.maruniko.editlang.config;
 
 public enum TranslationEngineType {
-    GOOGLE,
+    MYMEMORY,
+    GEMINI,
     OPENAI_COMPATIBLE
 }

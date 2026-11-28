@@ -14,6 +14,8 @@
   "screen.editlang.status.registered": "登録済みキーです。理想の訳語へ変更できます。",
   "screen.editlang.status.unregistered": "未登録キーです。翻訳を入力してください。",
   "screen.editlang.status.empty_error": "訳語が空欄のまま保存できません。",
-  "screen.editlang.status.api_not_ready": "API翻訳は次のステップで実装します。",
+  "screen.editlang.status.translating": "APIで翻訳中...",
+  "screen.editlang.status.api_done": "翻訳を取得しました。確認してEnterまたは保存で反映されます。",
+  "screen.editlang.status.api_error": "APIエラー: %s",
   "screen.editlang.status.settings_not_ready": "設定画面は次のステップで実装します。"
 }

@@ -1,5 +1,7 @@
 package net.maruniko.editlang.gui;
 
+import net.maruniko.editlang.EditLang;
+import net.maruniko.editlang.api.TranslationService;
 import net.maruniko.editlang.core.TranslationOverlayStore;
 import net.maruniko.editlang.core.TranslationStatusResolver;
 import net.minecraft.Util;
@@ -13,6 +15,7 @@ import net.minecraft.world.item.ItemStack;
 import org.lwjgl.glfw.GLFW;
 
 import javax.annotation.Nullable;
+import java.util.concurrent.CompletionException;
 
 public class TranslationEditScreen extends Screen {
     private static final int PANEL_WIDTH = 340;
@@ -25,6 +28,7 @@ public class TranslationEditScreen extends Screen {
     private final boolean initiallyRegistered;
     @Nullable
     private final String currentTranslation;
+    private final long openedAtMillis;
 
     private int panelLeft;
     private int panelTop;
@@ -33,11 +37,15 @@ public class TranslationEditScreen extends Screen {
     private Button saveButton;
     private Button retranslateButton;
     private Button resetButton;
+
+    private boolean ignoreInitialChar = true;
+    private boolean autoTranslateAttempted = false;
+    private boolean translating = false;
+    private boolean closed = false;
+    private String draftValue;
+
     private String statusMessage = "";
     private int statusColor = 0xAAAAAA;
-
-    private final long openedAtMillis;
-    private boolean ignoreInitialChar = true;
 
     public TranslationEditScreen(Screen parentScreen, ItemStack targetStack) {
         super(Component.translatable("screen.editlang.edit.title"));
@@ -47,6 +55,7 @@ public class TranslationEditScreen extends Screen {
         this.baseEnglish = TranslationStatusResolver.getBaseEnglish(translationKey);
         this.initiallyRegistered = TranslationStatusResolver.isRegistered(translationKey);
         this.currentTranslation = TranslationStatusResolver.getCurrentTranslation(translationKey);
+        this.draftValue = currentTranslation != null ? currentTranslation : "";
         this.openedAtMillis = Util.getMillis();
     }
 
@@ -70,9 +79,8 @@ public class TranslationEditScreen extends Screen {
                 Component.translatable("screen.editlang.edit.input")
         );
         this.translationInput.setMaxLength(256);
-        if (currentTranslation != null) {
-            this.translationInput.setValue(currentTranslation);
-        }
+        this.translationInput.setValue(this.draftValue);
+        this.translationInput.setResponder(val -> this.draftValue = val);
         this.addRenderableWidget(this.translationInput);
         this.setInitialFocus(this.translationInput);
         this.translationInput.setFocused(true);
@@ -99,7 +107,6 @@ public class TranslationEditScreen extends Screen {
                         btn -> resetAndClose()
                 ).bounds(panelLeft + 14 + (btnW + gap) * 2, btnY, btnW, 20)
                 .build());
-        this.resetButton.active = TranslationOverlayStore.INSTANCE.has(translationKey);
 
         this.addRenderableWidget(Button.builder(
                         Component.translatable("gui.cancel"),
@@ -107,15 +114,33 @@ public class TranslationEditScreen extends Screen {
                 ).bounds(panelLeft + 14 + (btnW + gap) * 3, btnY, btnW, 20)
                 .build());
 
-        // 未登録時の初期動作（Step 4 でここにAPI自動翻訳を接続）
-        if (!initiallyRegistered) {
-            setStatus(Component.translatable("screen.editlang.status.unregistered").getString(), 0xFFD966);
-        } else {
+        updateButtonStates();
+
+        // キー未登録のときは初回表示時に自動でAPI翻訳を実行
+        if (!initiallyRegistered && !autoTranslateAttempted) {
+            this.autoTranslateAttempted = true;
+            triggerApiTranslation();
+        } else if (statusMessage.isEmpty()) {
             setStatus(Component.translatable("screen.editlang.status.registered").getString(), 0x93C47D);
         }
     }
 
+    private void updateButtonStates() {
+        if (this.saveButton != null) {
+            this.saveButton.active = !translating;
+        }
+        if (this.retranslateButton != null) {
+            this.retranslateButton.active = !translating;
+        }
+        if (this.resetButton != null) {
+            this.resetButton.active = !translating && TranslationOverlayStore.INSTANCE.has(translationKey);
+        }
+    }
+
     private void saveAndClose() {
+        if (translating) {
+            return;
+        }
         String value = this.translationInput.getValue().trim();
         if (value.isEmpty()) {
             setStatus(Component.translatable("screen.editlang.status.empty_error").getString(), 0xFF6666);
@@ -126,17 +151,56 @@ public class TranslationEditScreen extends Screen {
     }
 
     private void resetAndClose() {
+        if (translating) {
+            return;
+        }
         TranslationOverlayStore.INSTANCE.remove(translationKey);
         onClose();
     }
 
     private void triggerApiTranslation() {
-        // Step 4 で TranslationService による非同期API翻訳に置き換え
-        setStatus(Component.translatable("screen.editlang.status.api_not_ready").getString(), 0xFFCC66);
+        if (translating) {
+            return;
+        }
+        this.translating = true;
+        updateButtonStates();
+        setStatus(Component.translatable("screen.editlang.status.translating").getString(), 0xFFD966);
+
+        TranslationService.INSTANCE.translate(translationKey, baseEnglish)
+                .whenComplete((translated, throwable) -> {
+                    if (this.minecraft == null) {
+                        return;
+                    }
+                    this.minecraft.execute(() -> {
+                        if (this.closed) {
+                            return;
+                        }
+                        this.translating = false;
+                        updateButtonStates();
+
+                        if (throwable != null) {
+                            Throwable cause = throwable instanceof CompletionException && throwable.getCause() != null
+                                    ? throwable.getCause()
+                                    : throwable;
+                            EditLang.LOGGER.warn("Translation failed for '{}': {}", translationKey, cause.getMessage());
+                            setStatus(
+                                    Component.translatable("screen.editlang.status.api_error", cause.getMessage()).getString(),
+                                    0xFF6666
+                            );
+                        } else {
+                            this.draftValue = translated;
+                            if (this.translationInput != null) {
+                                this.translationInput.setValue(translated);
+                                this.translationInput.moveCursorToEnd(false);
+                            }
+                            setStatus(Component.translatable("screen.editlang.status.api_done").getString(), 0x93C47D);
+                        }
+                    });
+                });
     }
 
     private void openConfigScreen() {
-        // Step 4 で EditLangConfigScreen への遷移に置き換え
+        // Step 5 で EditLangConfigScreen への遷移に置き換え
         setStatus(Component.translatable("screen.editlang.status.settings_not_ready").getString(), 0xFFCC66);
     }
 
@@ -171,6 +235,7 @@ public class TranslationEditScreen extends Screen {
 
     @Override
     public void onClose() {
+        this.closed = true;
         if (this.minecraft != null) {
             this.minecraft.setScreen(this.parentScreen);
         }
@@ -184,8 +249,6 @@ public class TranslationEditScreen extends Screen {
     @Override
     public void renderBackground(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
         super.renderBackground(guiGraphics, mouseX, mouseY, partialTick);
-
-        // パネル背景と枠線
         guiGraphics.fill(panelLeft, panelTop, panelLeft + PANEL_WIDTH, panelTop + PANEL_HEIGHT, 0xE6181820);
         guiGraphics.renderOutline(panelLeft, panelTop, PANEL_WIDTH, PANEL_HEIGHT, 0xFF5A5A6E);
     }
@@ -197,7 +260,6 @@ public class TranslationEditScreen extends Screen {
         int contentX = panelLeft + 14;
         int maxTextWidth = PANEL_WIDTH - 60;
 
-        // アイテムアイコン + タイトル + 翻訳キー
         guiGraphics.renderItem(targetStack, contentX, panelTop + 10);
         guiGraphics.drawString(this.font, this.title, contentX + 24, panelTop + 10, 0xFFFFFF, false);
         guiGraphics.drawString(
@@ -207,10 +269,8 @@ public class TranslationEditScreen extends Screen {
                 0xA0A0B0, false
         );
 
-        // 区切り線
         guiGraphics.fill(panelLeft + 10, panelTop + 36, panelLeft + PANEL_WIDTH - 10, panelTop + 37, 0xFF3A3A4A);
 
-        // ベース英語単語 (en_us)
         guiGraphics.drawString(
                 this.font,
                 Component.translatable("screen.editlang.edit.base_english", truncate(baseEnglish, PANEL_WIDTH - 110)),
@@ -218,7 +278,6 @@ public class TranslationEditScreen extends Screen {
                 0xD0E0FF, false
         );
 
-        // 現在の訳語
         String currentDisplay = currentTranslation != null
                 ? currentTranslation
                 : Component.translatable("screen.editlang.edit.unregistered_label").getString();
@@ -230,7 +289,6 @@ public class TranslationEditScreen extends Screen {
                 currentColor, false
         );
 
-        // 入力ラベル
         guiGraphics.drawString(
                 this.font,
                 Component.translatable("screen.editlang.edit.input_label"),
@@ -238,7 +296,6 @@ public class TranslationEditScreen extends Screen {
                 0xCCCCCC, false
         );
 
-        // ステータス行
         if (!statusMessage.isEmpty()) {
             guiGraphics.drawString(
                     this.font,
