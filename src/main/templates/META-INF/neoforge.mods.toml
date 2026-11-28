@@ -21,7 +21,9 @@ logoFile="icon.png"
 authors="maruniko1118"
 
 description='''
-A client-side Minecraft mod for translating and editing hovered item names in-game with instant reload-free updates, multi-provider translation API support (MyMemory, Gemini, OpenAI-compatible), and resource pack import/export.
+インベントリ等のGUI上でアイテムにカーソルを合わせてキーを押すだけで、翻訳・編集・即時反映とリソースパック管理を行えるクライアント専用MODです（MyMemory / Gemini / OpenAI互換API対応）。
+
+A client-side mod for translating and editing hovered item names in-game with instant reload-free updates, multi-provider API support (MyMemory, Gemini, OpenAI-compatible), and resource pack import/export.
 '''
 
 [[mixins]]
