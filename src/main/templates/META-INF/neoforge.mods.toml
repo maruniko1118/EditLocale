@@ -1,9 +1,10 @@
-
 modLoader="javafml" #mandatory
 
 loaderVersion="${loader_version_range}" #mandatory
 
 license="${mod_license}"
+
+issueTrackerURL="https://github.com/maruniko1118/EditLang/issues"
 
 [[mods]] #mandatory
 
@@ -13,10 +14,14 @@ version="${mod_version}" #mandatory
 
 displayName="${mod_name}" #mandatory
 
-#authors=""
+displayURL="https://github.com/maruniko1118/EditLang"
+
+logoFile="icon.png"
+
+authors="maruniko1118"
 
 description='''
-Example mod description.
+A client-side Minecraft mod for translating and editing hovered item names in-game with instant reload-free updates, multi-provider translation API support (MyMemory, Gemini, OpenAI-compatible), and resource pack import/export.
 '''
 
 [[mixins]]
@@ -30,11 +35,11 @@ config="${mod_id}.mixins.json"
     type="required" #mandatory
     versionRange="[${neo_version},)" #mandatory
     ordering="NONE"
-    side="BOTH"
+    side="CLIENT"
 
 [[dependencies.${mod_id}]]
     modId="minecraft"
     type="required"
     versionRange="${minecraft_version_range}"
     ordering="NONE"
-    side="BOTH"
+    side="CLIENT"

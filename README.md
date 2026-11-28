@@ -1,25 +1,107 @@
+<p align="center">
+  <img src="docs/icon.svg" alt="EditLang Icon" width="128" height="128">
+</p>
 
-Installation information
-=======
+<h1 align="center">EditLang</h1>
 
-This template repository can be directly cloned to get you started with a new
-mod. Simply create a new repository cloned from this one, by following the
-instructions provided by [GitHub](https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-repository-from-a-template).
+<p align="center">
+  Minecraft 1.21.1 (NeoForge) 向け クライアント専用インゲーム翻訳・言語編集 MOD
+</p>
 
-Once you have your clone, simply open the repository in the IDE of your choice. The usual recommendation for an IDE is either IntelliJ IDEA or Eclipse.
+インベントリやコンテナ GUI 上でアイテムにカーソルを合わせてキー（初期値 `T`）を押すだけで、翻訳の閲覧・手動編集・API 自動翻訳・即時反映を行えるクライアント専用 MOD です。リソースパックのリロードなしで即座に表示が切り替わり、編集した訳語は標準形式のリソースパック ZIP として出力・共有できます。
 
-If at any point you are missing libraries in your IDE, or you've run into problems you can
-run `gradlew --refresh-dependencies` to refresh the local cache. `gradlew clean` to reset everything 
-{this does not affect your code} and then start the process again.
+---
 
-Mapping Names:
-============
-By default, the MDK is configured to use the official mapping names from Mojang for methods and fields 
-in the Minecraft codebase. These names are covered by a specific license. All modders should be aware of this
-license. For the latest license text, refer to the mapping file itself, or the reference copy here:
-https://github.com/NeoForged/NeoForm/blob/main/Mojang.md
+## 主な機能
 
-Additional Resources: 
-==========
-Community Documentation: https://docs.neoforged.net/  
-NeoForged Discord: https://discord.neoforged.net/
+- **リロード不要の即時反映**: `ClientLanguageMixin` により、`config/editlang/overrides/<lang>.json` の上書き訳語をリアルタイムでゲーム内表示へ反映します。
+- **インゲーム翻訳編集 UI**: インベントリやチェスト等のコンテナ画面上でアイテムにカーソルを合わせてホットキー（初期値 `T`）を押すと、`TranslationEditScreen` が開きます。
+  - 未登録の翻訳キーを開いた場合は、初回表示時に自動で API 翻訳を実行します。
+  - 登録済みキーでも「API翻訳」ボタンから再翻訳したり、手動で理想の訳語へ修正・リセットできます。
+- **3 種類の翻訳 API に対応**:
+  - **MyMemory API**（デフォルト・API キー不要）
+  - **Gemini API**（Interactions API `/v1beta/interactions`、標準モデル `gemma-4-26b-a4b-it`）
+  - **OpenAI 互換 API**（OpenAI 公式やローカル LLM 等の `/chat/completions` エンドポイント）
+- **ゲーム内設定画面**: NeoForge の Mods 一覧の「Config」ボタン、または翻訳編集画面右上の `⚙` ボタンから `EditLangConfigScreen` を開いて API 設定やパック管理を行えます。
+- **リソースパック管理（読込・出力）**:
+  - **エクスポート**: 現在選択中の言語の編集済み訳語を、`pack_format: 34` 準拠・namespace 別（`assets/<namespace>/lang/<lang>.json`）の ZIP として `resourcepacks/EditLang_<lang>.zip` に出力します。
+  - **インポート**: `resourcepacks/` フォルダ内の ZIP または展開済みフォルダから `assets/*/lang/<lang>.json` を読み込み、オーバーレイへ統合します（競合時の「上書き / 既存維持」切替に対応）。
+
+---
+
+## 動作環境
+
+| 項目 | 要件 |
+| :--- | :--- |
+| Minecraft | `1.21.1` |
+| Mod Loader | NeoForge `21.1.x`（開発・ビルド基準: `21.1.268`） |
+| Java | Java 21 |
+| 動作サイド | **クライアント専用**（サーバーへの導入は不要） |
+
+---
+
+## 使い方
+
+### 1. アイテムの翻訳・編集
+1. インベントリやチェストなどのコンテナ画面を開き、翻訳・編集したいアイテムにマウスカーソルを合わせます。
+2. ホットキー **`T`**（キー設定のカテゴリ `EditLang` →「カーソル上のアイテムを翻訳・編集」で変更可能）を押します。
+3. 編集画面（`TranslationEditScreen`）が開きます。
+   - **未登録キー**: 自動で設定済みの翻訳 API に問い合わせ、訳語候補を入力欄にセットします。
+   - **保存 / `Enter`**: 入力した訳語を保存し、リロードなしで即座にゲーム内へ反映します。
+   - **API翻訳**: 現在の原文（`en_us`）をもとに API で再翻訳します。
+   - **リセット**: EditLang による上書きを削除し、元の言語ファイル表記へ戻します。
+   - **右上 `⚙` ボタン**: EditLang の設定画面を開きます。
+
+※ クリエイティブ検索欄などテキスト入力ボックスにフォーカスがある間は、ホットキーは発動しません。
+
+### 2. 翻訳 API 設定
+Mods 一覧の Config ボタン、または編集画面右上の `⚙` から設定画面を開き、翻訳エンジンを選択します。
+
+| エンジン | 識別値 (`translationEngine`) | APIキー | デフォルト設定・備考 |
+| :--- | :--- | :--- | :--- |
+| **MyMemory**（初期値） | `MYMEMORY` | 不要 | `https://api.mymemory.translated.net/get` を使用。任意のメールアドレスを設定すると無料上限が 5,000 文字/日 → 50,000 文字/日 に拡大します。 |
+| **Gemini** | `GEMINI` | 必要 | Google AI Studio で発行した API キーを使用。Interactions API（`https://generativelanguage.googleapis.com/v1beta/interactions`）へ送信。初期モデル: `gemma-4-26b-a4b-it`（`store: false`）。 |
+| **OpenAI 互換** | `OPENAI_COMPATIBLE` | 環境による | デフォルト Base URL: `https://api.openai.com/v1`、初期モデル: `gpt-4o-mini`。末尾 `/chat/completions` へ送信します（ローカル LLM 等でキー不要の場合は空欄可）。 |
+
+- **対象言語 (`targetLanguage`)**: 初期値は `auto`（Minecraft で選択中の言語コードに追従）。任意の言語コード（例: `ja_jp`）を明示指定することも可能です。
+- **システムプロンプト (`systemPrompt`)**: Gemini / OpenAI 互換 API 送信時の指示文をカスタマイズできます。
+
+### 3. リソースパックの読み込み・出力
+設定画面下部のボタンから操作します。
+
+- **パック読込... (`ResourcePackImportScreen`)**: `resourcepacks/` 内の ZIP / フォルダを一覧表示します。競合時の動作（「インポート側で上書き」または「既存の訳語を維持」）を選択し、対象パックをクリックして現在言語の `assets/*/lang/<lang>.json` を読み込みます。
+- **パック出力**: 現在言語の編集済み訳語を `resourcepacks/EditLang_<lang>.zip` に出力します（`pack_format: 34`）。
+- **フォルダ開く**: Minecraft の `resourcepacks/` フォルダを OS のファイラーで開きます。
+
+---
+
+## 保存ファイル・設定ファイル一覧
+
+| パス | 内容 |
+| :--- | :--- |
+| `config/editlang-client.toml` | 翻訳エンジン・対象言語・API キー・モデル・システムプロンプト等のクライアント設定 |
+| `config/editlang/overrides/<lang>.json` | 言語ごとの上書き訳語データ（キー昇順の UTF-8 JSON） |
+| `resourcepacks/EditLang_<lang>.zip` | 「パック出力」で生成される標準形式のリソースパック ZIP |
+
+---
+
+## ビルド手順
+
+Java 21 がインストールされた環境で、リポジトリルートから以下を実行します。
+
+```bash
+# クライアント起動（開発・動作確認）
+./gradlew runClient
+
+# MOD JAR のビルド（build/libs/editlang-<version>.jar に出力）
+./gradlew build
+```
+
+Windows 環境では `./gradlew` の代わりに `gradlew.bat` を使用してください。
+
+---
+
+## ライセンス・免責事項
+
+- **ライセンス**: [MIT License](LICENSE)
+- **免責事項**: 本 MOD は非公式の Minecraft MOD であり、Mojang AB および Microsoft とは一切関係がなく、承認・提携されたものではありません（NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.）。

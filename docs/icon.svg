@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="EditLang Icon">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1E2030"/>
+      <stop offset="100%" stop-color="#12131C"/>
+    </linearGradient>
+    <linearGradient id="cardBlue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#283554"/>
+      <stop offset="100%" stop-color="#1C243B"/>
+    </linearGradient>
+    <linearGradient id="cardGreen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1F3B34"/>
+      <stop offset="100%" stop-color="#162925"/>
+    </linearGradient>
+    <linearGradient id="arrowGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#6EB5FF"/>
+      <stop offset="100%" stop-color="#56D39A"/>
+    </linearGradient>
+    <linearGradient id="penBody" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFD970"/>
+      <stop offset="100%" stop-color="#E89A34"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Base rounded square -->
+  <rect x="8" y="8" width="240" height="240" rx="44" fill="url(#bgGrad)" stroke="#3D435C" stroke-width="4"/>
+
+  <!-- Subtle inner border highlight -->
+  <rect x="14" y="14" width="228" height="228" rx="39" fill="none" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="2"/>
+
+  <!-- Top-left card: English "A" -->
+  <rect x="28" y="30" width="96" height="96" rx="20" fill="url(#cardBlue)" stroke="#5B8DEF" stroke-width="3.5"/>
+  <!-- Letter "A" drawn with pure vector paths (font-independent) -->
+  <path d="M76 50 L50 106 L62.5 106 L68.5 92 L83.5 92 L89.5 106 L102 106 L76 50 Z M72.2 82 L76 72.5 L79.8 82 Z"
+        fill="#EAF2FF" fill-rule="evenodd"/>
+
+  <!-- Bottom-right card: Translated "文" -->
+  <rect x="132" y="130" width="96" height="96" rx="20" fill="url(#cardGreen)" stroke="#56D39A" stroke-width="3.5"/>
+  <!-- Kanji "文" drawn with pure vector paths (font-independent) -->
+  <g fill="none" stroke="#E2FBF1" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Top vertical dot -->
+    <path d="M180 148 L180 158"/>
+    <!-- Horizontal bar -->
+    <path d="M150 160 L210 160"/>
+    <!-- Right-to-bottom-left sweep -->
+    <path d="M196 161 C192 184 176 200 152 210"/>
+    <!-- Left-to-bottom-right sweep -->
+    <path d="M164 166 C171 185 186 199 208 210"/>
+  </g>
+
+  <!-- Curved translation arrow (Bottom-left: A -> 文) -->
+  <path d="M62 142 C62 178 82 192 114 192"
+        fill="none" stroke="url(#arrowGrad)" stroke-width="8" stroke-linecap="round"/>
+  <path d="M104 178 L120 192 L104 206"
+        fill="none" stroke="#56D39A" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Edit Pen (Top-right, angled 45 deg) -->
+  <g transform="translate(182, 78) rotate(45)">
+    <!-- Pen shadow -->
+    <rect x="-11" y="-42" width="24" height="72" rx="6" fill="#0A0C12" fill-opacity="0.45" transform="translate(4, 5)"/>
+    <!-- Eraser cap -->
+    <rect x="-12" y="-44" width="24" height="14" rx="5" fill="#F07178"/>
+    <!-- Metal ferrule -->
+    <rect x="-12" y="-32" width="24" height="8" fill="#CBD5E1"/>
+    <!-- Pen body -->
+    <rect x="-12" y="-24" width="24" height="46" fill="url(#penBody)"/>
+    <!-- Pen body center highlight -->
+    <rect x="-4" y="-24" width="6" height="46" fill="#FFF3C4" fill-opacity="0.35"/>
+    <!-- Wooden collar -->
+    <polygon points="-12,22 12,22 4,38 -4,38" fill="#F5D7B2"/>
+    <!-- Graphite tip -->
+    <polygon points="-4,38 4,38 0,46" fill="#2B3040"/>
+  </g>
+</svg>
