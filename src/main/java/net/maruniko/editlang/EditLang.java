@@ -3,12 +3,15 @@ package net.maruniko.editlang;
 import com.mojang.logging.LogUtils;
 import net.maruniko.editlang.config.EditLangConfig;
 import net.maruniko.editlang.core.LanguageSnapshotManager;
+import net.maruniko.editlang.input.EditLangKeyMappings;
+import net.maruniko.editlang.input.HoverTranslateHandler;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
+import net.neoforged.neoforge.common.NeoForge;
 import org.slf4j.Logger;
 
 @Mod(value = EditLang.MODID, dist = Dist.CLIENT)
@@ -19,6 +22,8 @@ public class EditLang {
     public EditLang(IEventBus modEventBus, ModContainer modContainer) {
         modContainer.registerConfig(ModConfig.Type.CLIENT, EditLangConfig.SPEC);
         modEventBus.addListener(this::onRegisterClientReloadListeners);
+        modEventBus.addListener(EditLangKeyMappings::onRegisterKeyMappings);
+        NeoForge.EVENT_BUS.addListener(HoverTranslateHandler::onScreenKeyPressed);
         LOGGER.info("EditLang initialized.");
     }
 

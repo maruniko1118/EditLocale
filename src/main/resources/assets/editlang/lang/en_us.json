@@ -1,0 +1,19 @@
+{
+  "key.categories.editlang": "EditLang",
+  "key.editlang.translate_item": "Translate / Edit Hovered Item",
+  "screen.editlang.edit.title": "EditLang - Item Translation",
+  "screen.editlang.edit.open_settings": "Open EditLang Settings",
+  "screen.editlang.edit.base_english": "Base (en_us): %s",
+  "screen.editlang.edit.current_translation": "Current: %s",
+  "screen.editlang.edit.unregistered_label": "(Unregistered)",
+  "screen.editlang.edit.input": "Translated Name",
+  "screen.editlang.edit.input_label": "New Translation (Enter to save):",
+  "screen.editlang.edit.save": "Save",
+  "screen.editlang.edit.translate_api": "API Translate",
+  "screen.editlang.edit.reset": "Reset",
+  "screen.editlang.status.registered": "Registered key: edit the translation below.",
+  "screen.editlang.status.unregistered": "Unregistered key: ready for translation.",
+  "screen.editlang.status.empty_error": "Translation cannot be empty.",
+  "screen.editlang.status.api_not_ready": "API translation will be connected in the next step.",
+  "screen.editlang.status.settings_not_ready": "Settings screen will be connected in the next step."
+}

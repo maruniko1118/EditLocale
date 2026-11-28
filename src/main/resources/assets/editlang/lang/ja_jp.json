@@ -1,0 +1,19 @@
+{
+  "key.categories.editlang": "EditLang",
+  "key.editlang.translate_item": "カーソル上のアイテムを翻訳・編集",
+  "screen.editlang.edit.title": "EditLang - アイテム翻訳編集",
+  "screen.editlang.edit.open_settings": "EditLangの設定を開く",
+  "screen.editlang.edit.base_english": "原文 (en_us): %s",
+  "screen.editlang.edit.current_translation": "現在の訳語: %s",
+  "screen.editlang.edit.unregistered_label": "(未登録)",
+  "screen.editlang.edit.input": "翻訳後の名前",
+  "screen.editlang.edit.input_label": "新しい訳語 (Enterで保存):",
+  "screen.editlang.edit.save": "保存",
+  "screen.editlang.edit.translate_api": "API翻訳",
+  "screen.editlang.edit.reset": "リセット",
+  "screen.editlang.status.registered": "登録済みキーです。理想の訳語へ変更できます。",
+  "screen.editlang.status.unregistered": "未登録キーです。翻訳を入力してください。",
+  "screen.editlang.status.empty_error": "訳語が空欄のまま保存できません。",
+  "screen.editlang.status.api_not_ready": "API翻訳は次のステップで実装します。",
+  "screen.editlang.status.settings_not_ready": "設定画面は次のステップで実装します。"
+}
