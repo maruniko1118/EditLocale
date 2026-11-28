@@ -200,8 +200,9 @@ public class TranslationEditScreen extends Screen {
     }
 
     private void openConfigScreen() {
-        // Step 5 で EditLangConfigScreen への遷移に置き換え
-        setStatus(Component.translatable("screen.editlang.status.settings_not_ready").getString(), 0xFFCC66);
+        if (this.minecraft != null) {
+            this.minecraft.setScreen(new EditLangConfigScreen(this));
+        }
     }
 
     private void setStatus(String message, int color) {
