@@ -29,6 +29,8 @@ public final class TranslationOverlayStore {
     private static final Type MAP_TYPE = TypeToken.getParameterized(Map.class, String.class, String.class).getType();
 
     private final Map<String, String> activeOverrides = new ConcurrentHashMap<>();
+    // 編集中のリアルタイムプレビュー専用（メモリ上のみ・ファイルへは保存しない）
+    private final Map<String, String> previewOverrides = new ConcurrentHashMap<>();
     private volatile String currentLanguage = "en_us";
 
     private TranslationOverlayStore() {
@@ -37,6 +39,7 @@ public final class TranslationOverlayStore {
     public void switchLanguage(String langCode) {
         this.currentLanguage = langCode;
         this.activeOverrides.clear();
+        this.previewOverrides.clear();
 
         Path file = getOverrideFile(langCode);
         if (!Files.exists(file)) {
@@ -54,13 +57,32 @@ public final class TranslationOverlayStore {
         }
     }
 
+    public void setPreviewOverrides(Map<String, String> overrides) {
+        this.previewOverrides.clear();
+        if (overrides != null && !overrides.isEmpty()) {
+            this.previewOverrides.putAll(overrides);
+        }
+    }
+
+    public void clearPreviewOverrides() {
+        this.previewOverrides.clear();
+    }
+
     @Nullable
     public String get(String key) {
+        String preview = previewOverrides.get(key);
+        if (preview != null) {
+            return preview;
+        }
         return activeOverrides.get(key);
     }
 
     public boolean has(String key) {
         return activeOverrides.containsKey(key);
+    }
+
+    public boolean hasEffective(String key) {
+        return previewOverrides.containsKey(key) || activeOverrides.containsKey(key);
     }
 
     public void put(String key, String translatedValue) {

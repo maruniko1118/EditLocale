@@ -3,6 +3,8 @@
   "key.editlocale.translate_item": "カーソル上のアイテムを翻訳・編集",
   "screen.editlocale.edit.title": "EditLocale - アイテム翻訳編集",
   "screen.editlocale.edit.open_settings": "EditLocaleの設定を開く",
+  "screen.editlocale.edit.preview": "プレビュー",
+  "screen.editlocale.edit.toggle_preview": "ツールチップのプレビュー表示切替",
   "screen.editlocale.edit.base_english": "原文 (en_us): %s",
   "screen.editlocale.edit.current_translation": "現在の訳語: %s",
   "screen.editlocale.edit.unregistered_label": "(未登録)",

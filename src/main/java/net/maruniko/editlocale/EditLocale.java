@@ -7,7 +7,9 @@ import net.maruniko.editlocale.gui.EditLocaleConfigScreen;
 import net.maruniko.editlocale.gui.InlineTranslationOverlay;
 import net.maruniko.editlocale.input.EditLocaleKeyMappings;
 import net.maruniko.editlocale.input.HoverTranslateHandler;
+import net.maruniko.editlocale.input.TooltipKeyTracker;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
@@ -31,12 +33,17 @@ public class EditLocale {
         modEventBus.addListener(this::onRegisterClientReloadListeners);
         modEventBus.addListener(EditLocaleKeyMappings::onRegisterKeyMappings);
 
+        // ツールチップ描画時の翻訳キー捕捉（JEI・EMI・MOD GUI全般対応）
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, TooltipKeyTracker::onGatherTooltipComponents);
+        NeoForge.EVENT_BUS.addListener(TooltipKeyTracker::onScreenClosing);
+
         // インライン編集オーバーレイのイベントを先に登録し、編集中の入力を優先処理する
         NeoForge.EVENT_BUS.addListener(InlineTranslationOverlay::onKeyPressedPre);
         NeoForge.EVENT_BUS.addListener(InlineTranslationOverlay::onCharTypedPre);
         NeoForge.EVENT_BUS.addListener(InlineTranslationOverlay::onMousePressedPre);
         NeoForge.EVENT_BUS.addListener(InlineTranslationOverlay::onMouseDraggedPre);
         NeoForge.EVENT_BUS.addListener(InlineTranslationOverlay::onMouseReleasedPre);
+        NeoForge.EVENT_BUS.addListener(InlineTranslationOverlay::onMouseScrolledPre);
         NeoForge.EVENT_BUS.addListener(InlineTranslationOverlay::onScreenRenderPost);
         NeoForge.EVENT_BUS.addListener(InlineTranslationOverlay::onRenderTooltipPre);
         NeoForge.EVENT_BUS.addListener(InlineTranslationOverlay::onScreenClosing);
