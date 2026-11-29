@@ -4,7 +4,7 @@ loaderVersion="${loader_version_range}" #mandatory
 
 license="${mod_license}"
 
-issueTrackerURL="https://github.com/maruniko1118/EditLang/issues"
+issueTrackerURL="https://github.com/maruniko1118/EditLocale/issues"
 
 [[mods]] #mandatory
 
@@ -14,7 +14,7 @@ version="${mod_version}" #mandatory
 
 displayName="${mod_name}" #mandatory
 
-displayURL="https://github.com/maruniko1118/EditLang"
+displayURL="https://github.com/maruniko1118/EditLocale"
 
 logoFile="icon.png"
 

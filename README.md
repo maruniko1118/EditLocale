@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="src/main/resources/icon.png" alt="EditLang Icon" width="128" height="128">
+  <img src="src/main/resources/icon.png" alt="EditLocale Icon" width="128" height="128">
 </p>
 
-<h1 align="center">EditLang</h1>
+<h1 align="center">EditLocale</h1>
 
 <p align="center">
   Minecraft 1.21.1 (NeoForge) 向け クライアント専用インゲーム翻訳・言語編集 MOD
@@ -14,7 +14,7 @@
 
 ## 主な機能
 
-- **リロード不要の即時反映**: `ClientLanguageMixin` により、`config/editlang/overrides/<lang>.json` の上書き訳語をリアルタイムでゲーム内表示へ反映します。
+- **リロード不要の即時反映**: `ClientLanguageMixin` により、`config/editlocale/overrides/<lang>.json` の上書き訳語をリアルタイムでゲーム内表示へ反映します。
 - **インゲーム翻訳・編集**: インベントリやチェスト等のコンテナ画面上でアイテムにカーソルを合わせてホットキー（初期値 `T`）を押すだけで翻訳・編集できます。
   - **未登録キー**: ポップアップを開かずにバックグラウンドでそのまま API 翻訳を実行し、取得した訳語を自動保存・即時反映します（API エラー発生時のみ編集画面が開きます）。
   - **登録済みキー**: `TranslationEditScreen` が開き、「API翻訳」ボタンからの再翻訳や、手動での訳語修正・リセットを行えます。
@@ -22,9 +22,9 @@
   - **MyMemory API**（デフォルト・API キー不要）
   - **Gemini API**（Interactions API `/v1beta/interactions`、標準モデル `gemma-4-26b-a4b-it`）
   - **OpenAI 互換 API**（OpenAI 公式やローカル LLM 等の `/chat/completions` エンドポイント）
-- **ゲーム内設定画面**: NeoForge の Mods 一覧の「Config」ボタン、または翻訳編集画面右上の `⚙` ボタンから `EditLangConfigScreen` を開いて API 設定やパック管理を行えます。
+- **ゲーム内設定画面**: NeoForge の Mods 一覧の「Config」ボタン、または翻訳編集画面右上の `⚙` ボタンから `EditLocaleConfigScreen` を開いて API 設定やパック管理を行えます。
 - **リソースパック管理（読込・出力）**:
-  - **エクスポート**: 現在選択中の言語の編集済み訳語を、`pack_format: 34` 準拠・namespace 別（`assets/<namespace>/lang/<lang>.json`）の ZIP として `resourcepacks/EditLang_<lang>.zip` に出力します。
+  - **エクスポート**: 現在選択中の言語の編集済み訳語を、`pack_format: 34` 準拠・namespace 別（`assets/<namespace>/lang/<lang>.json`）の ZIP として `resourcepacks/EditLocale_<lang>.zip` に出力します。
   - **インポート**: `resourcepacks/` フォルダ内の ZIP または展開済みフォルダから `assets/*/lang/<lang>.json` を読み込み、オーバーレイへ統合します（競合時の「上書き / 既存維持」切替に対応）。
 
 ---
@@ -44,13 +44,13 @@
 
 ### 1. アイテムの翻訳・編集
 1. インベントリやチェストなどのコンテナ画面を開き、翻訳・編集したいアイテムにマウスカーソルを合わせます。
-2. ホットキー **`T`**（キー設定のカテゴリ `EditLang` →「カーソル上のアイテムを翻訳・編集」で変更可能）を押します。
+2. ホットキー **`T`**（キー設定のカテゴリ `EditLocale` →「カーソル上のアイテムを翻訳・編集」で変更可能）を押します。
    - **未登録キーの場合**: ポップアップは開かず、バックグラウンドで設定済みの翻訳 API に問い合わせて自動で保存・即時反映します。API エラーが発生した場合のみ、エラー内容を表示した編集画面が開きます。
    - **登録済みキーの場合**: 編集画面（`TranslationEditScreen`）が開き、以下の操作を行えます。
      - **保存 / `Enter`**: 入力した訳語を保存し、リロードなしで即座にゲーム内へ反映します。
      - **API翻訳**: 現在の原文（`en_us`）をもとに API で再翻訳します。
-     - **リセット**: EditLang による上書きを削除し、元の言語ファイル表記へ戻します。
-     - **右上 `⚙` ボタン**: EditLang の設定画面を開きます。
+     - **リセット**: EditLocale による上書きを削除し、元の言語ファイル表記へ戻します。
+     - **右上 `⚙` ボタン**: EditLocale の設定画面を開きます。
 
 ※ クリエイティブ検索欄などテキスト入力ボックスにフォーカスがある間は、ホットキーは発動しません。
 
@@ -70,7 +70,7 @@ Mods 一覧の Config ボタン、または編集画面右上の `⚙` から設
 設定画面下部のボタンから操作します。
 
 - **パック読込... (`ResourcePackImportScreen`)**: `resourcepacks/` 内の ZIP / フォルダを一覧表示します。競合時の動作（「インポート側で上書き」または「既存の訳語を維持」）を選択し、対象パックをクリックして現在言語の `assets/*/lang/<lang>.json` を読み込みます。
-- **パック出力**: 現在言語の編集済み訳語を `resourcepacks/EditLang_<lang>.zip` に出力します（`pack_format: 34`）。
+- **パック出力**: 現在言語の編集済み訳語を `resourcepacks/EditLocale_<lang>.zip` に出力します（`pack_format: 34`）。
 - **フォルダ開く**: Minecraft の `resourcepacks/` フォルダを OS のファイラーで開きます。
 
 ---
@@ -79,9 +79,9 @@ Mods 一覧の Config ボタン、または編集画面右上の `⚙` から設
 
 | パス | 内容 |
 | :--- | :--- |
-| `config/editlang-client.toml` | 翻訳エンジン・対象言語・API キー・モデル・システムプロンプト等のクライアント設定 |
-| `config/editlang/overrides/<lang>.json` | 言語ごとの上書き訳語データ（キー昇順の UTF-8 JSON） |
-| `resourcepacks/EditLang_<lang>.zip` | 「パック出力」で生成される標準形式のリソースパック ZIP |
+| `config/editlocale-client.toml` | 翻訳エンジン・対象言語・API キー・モデル・システムプロンプト等のクライアント設定 |
+| `config/editlocale/overrides/<lang>.json` | 言語ごとの上書き訳語データ（キー昇順の UTF-8 JSON） |
+| `resourcepacks/EditLocale_<lang>.zip` | 「パック出力」で生成される標準形式のリソースパック ZIP |
 
 ---
 
@@ -93,7 +93,7 @@ Java 21 がインストールされた環境で、リポジトリルートから
 # クライアント起動（開発・動作確認）
 ./gradlew runClient
 
-# MOD JAR のビルド（build/libs/editlang-<version>.jar に出力）
+# MOD JAR のビルド（build/libs/editlocale-<version>.jar に出力）
 ./gradlew build
 ```
 

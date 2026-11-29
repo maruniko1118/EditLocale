@@ -1,0 +1,39 @@
+package net.maruniko.editlocale;
+
+import com.mojang.logging.LogUtils;
+import net.maruniko.editlocale.config.EditLocaleConfig;
+import net.maruniko.editlocale.core.LanguageSnapshotManager;
+import net.maruniko.editlocale.gui.EditLocaleConfigScreen;
+import net.maruniko.editlocale.input.EditLocaleKeyMappings;
+import net.maruniko.editlocale.input.HoverTranslateHandler;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
+import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
+import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
+import net.neoforged.neoforge.common.NeoForge;
+import org.slf4j.Logger;
+
+@Mod(value = EditLocale.MODID, dist = Dist.CLIENT)
+public class EditLocale {
+    public static final String MODID = "editlocale";
+    public static final Logger LOGGER = LogUtils.getLogger();
+
+    public EditLocale(IEventBus modEventBus, ModContainer modContainer) {
+        modContainer.registerConfig(ModConfig.Type.CLIENT, EditLocaleConfig.SPEC);
+        modContainer.registerExtensionPoint(
+                IConfigScreenFactory.class,
+                (container, parent) -> new EditLocaleConfigScreen(parent)
+        );
+        modEventBus.addListener(this::onRegisterClientReloadListeners);
+        modEventBus.addListener(EditLocaleKeyMappings::onRegisterKeyMappings);
+        NeoForge.EVENT_BUS.addListener(HoverTranslateHandler::onScreenKeyPressed);
+        LOGGER.info("EditLocale initialized.");
+    }
+
+    private void onRegisterClientReloadListeners(RegisterClientReloadListenersEvent event) {
+        event.registerReloadListener(LanguageSnapshotManager.INSTANCE);
+    }
+}
