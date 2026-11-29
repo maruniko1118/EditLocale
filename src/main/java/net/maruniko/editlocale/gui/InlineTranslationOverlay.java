@@ -29,9 +29,11 @@ import java.util.concurrent.CompletionException;
 public final class InlineTranslationOverlay {
     public static final InlineTranslationOverlay INSTANCE = new InlineTranslationOverlay();
 
-    private static final int OVERLAY_WIDTH = 292;
+    private static final int OVERLAY_WIDTH = 212;
     private static final int PADDING = 6;
     private static final int Z_OFFSET = 500;
+    private static final int HEIGHT_COMPACT = 87;
+    private static final int HEIGHT_WITH_STATUS = 101;
 
     private boolean active = false;
     private Screen hostScreen;
@@ -46,12 +48,13 @@ public final class InlineTranslationOverlay {
     private int anchorY;
     private int panelX;
     private int panelY;
-    private int panelHeight;
+    private int panelHeight = HEIGHT_COMPACT;
 
     private EditBox translationInput;
     private Button saveButton;
-    private Button apiButton;
+    private Button translateButton;
     private Button resetButton;
+    private Button closeButton;
     private Button settingsButton;
     private final List<Button> buttons = new ArrayList<>();
 
@@ -67,7 +70,7 @@ public final class InlineTranslationOverlay {
         return active;
     }
 
-    public void open(Screen screen, ItemStack stack, int anchorX, int anchorY, @Nullable String initialErrorMessage) {
+    public void open(Screen screen, ItemStack stack, int anchorX, int anchorY) {
         Minecraft mc = Minecraft.getInstance();
         Font font = mc.font;
 
@@ -75,24 +78,23 @@ public final class InlineTranslationOverlay {
         this.targetStack = stack.copy();
         this.translationKey = this.targetStack.getDescriptionId();
         this.baseEnglish = TranslationStatusResolver.getBaseEnglish(translationKey);
+        boolean registered = TranslationStatusResolver.isRegistered(translationKey);
         this.currentTranslation = TranslationStatusResolver.getCurrentTranslation(translationKey);
         this.openedAtMillis = Util.getMillis();
         this.ignoreInitialChar = true;
         this.translating = false;
         this.anchorX = anchorX;
         this.anchorY = anchorY;
+        this.statusMessage = "";
+        this.translationInput = null;
 
-        if (initialErrorMessage != null && !initialErrorMessage.isBlank()) {
-            setStatus(
-                    Component.translatable("screen.editlocale.status.api_error", initialErrorMessage).getString(),
-                    0xFF6666
-            );
-        } else {
-            setStatus("", 0xAAAAAA);
-        }
-
-        buildWidgets(screen, font);
+        buildWidgets(screen, font, !registered);
         this.active = true;
+
+        // 未登録キーの場合はオーバーレイを開いた直後に自動でAPI翻訳を開始する
+        if (!registered) {
+            triggerApiTranslation();
+        }
     }
 
     public void close() {
@@ -105,8 +107,9 @@ public final class InlineTranslationOverlay {
         this.statusMessage = "";
     }
 
-    private void buildWidgets(Screen screen, Font font) {
-        this.panelHeight = statusMessage.isEmpty() ? 66 : 78;
+    private void buildWidgets(Screen screen, Font font, boolean reserveStatusSpace) {
+        boolean hasStatus = reserveStatusSpace || translating || !statusMessage.isEmpty();
+        this.panelHeight = hasStatus ? HEIGHT_WITH_STATUS : HEIGHT_COMPACT;
 
         int screenW = screen.width;
         int screenH = screen.height;
@@ -132,15 +135,9 @@ public final class InlineTranslationOverlay {
                 .build();
         this.buttons.add(this.settingsButton);
 
-        // 原文キーの下に並列配置：テキストボックス + 保存 / API / リセット
-        int rowY = panelY + 40;
-        int innerW = OVERLAY_WIDTH - PADDING * 2;
-        int gap = 3;
-        int saveW = 36;
-        int apiW = 34;
-        int resetW = 44;
-        int inputW = innerW - (saveW + apiW + resetW + gap * 3);
+        int innerW = OVERLAY_WIDTH - PADDING * 2; // 200px
 
+        // 原文キーの直下にテキストボックスを横幅いっぱいで配置
         String initialText = this.translationInput != null
                 ? this.translationInput.getValue()
                 : (this.currentTranslation != null ? this.currentTranslation : "");
@@ -148,9 +145,9 @@ public final class InlineTranslationOverlay {
         this.translationInput = new EditBox(
                 font,
                 panelX + PADDING,
-                rowY + 1,
-                inputW,
-                16,
+                panelY + 39,
+                innerW,
+                18,
                 Component.translatable("screen.editlocale.edit.input")
         );
         this.translationInput.setMaxLength(256);
@@ -158,26 +155,38 @@ public final class InlineTranslationOverlay {
         this.translationInput.setFocused(true);
         this.translationInput.moveCursorToEnd(false);
 
-        int btnX = panelX + PADDING + inputW + gap;
+        // テキストボックスの下に4ボタンを横並び配置（保存 / 翻訳 / リセット / 閉じる）
+        int btnY = panelY + 63;
+        int gap = 4;
+        int btnW = (innerW - gap * 3) / 4; // 47px x 4 + 4px x 3 = 200px
+
+        int btnX = panelX + PADDING;
         this.saveButton = Button.builder(
                 Component.translatable("screen.editlocale.edit.save"),
                 btn -> saveAndClose()
-        ).bounds(btnX, rowY, saveW, 18).build();
+        ).bounds(btnX, btnY, btnW, 18).build();
         this.buttons.add(this.saveButton);
 
-        btnX += saveW + gap;
-        this.apiButton = Button.builder(
-                Component.literal("API"),
+        btnX += btnW + gap;
+        this.translateButton = Button.builder(
+                Component.translatable("screen.editlocale.edit.translate_api"),
                 btn -> triggerApiTranslation()
-        ).bounds(btnX, rowY, apiW, 18).build();
-        this.buttons.add(this.apiButton);
+        ).bounds(btnX, btnY, btnW, 18).build();
+        this.buttons.add(this.translateButton);
 
-        btnX += apiW + gap;
+        btnX += btnW + gap;
         this.resetButton = Button.builder(
                 Component.translatable("screen.editlocale.edit.reset"),
                 btn -> resetAndClose()
-        ).bounds(btnX, rowY, resetW, 18).build();
+        ).bounds(btnX, btnY, btnW, 18).build();
         this.buttons.add(this.resetButton);
+
+        btnX += btnW + gap;
+        this.closeButton = Button.builder(
+                Component.translatable("screen.editlocale.edit.close"),
+                btn -> close()
+        ).bounds(btnX, btnY, btnW, 18).build();
+        this.buttons.add(this.closeButton);
 
         updateButtonStates();
     }
@@ -186,11 +195,14 @@ public final class InlineTranslationOverlay {
         if (this.saveButton != null) {
             this.saveButton.active = !translating;
         }
-        if (this.apiButton != null) {
-            this.apiButton.active = !translating;
+        if (this.translateButton != null) {
+            this.translateButton.active = !translating;
         }
         if (this.resetButton != null) {
             this.resetButton.active = !translating && TranslationOverlayStore.INSTANCE.has(translationKey);
+        }
+        if (this.closeButton != null) {
+            this.closeButton.active = true;
         }
     }
 
@@ -246,8 +258,14 @@ public final class InlineTranslationOverlay {
                         setStatus(Component.translatable("screen.editlocale.status.api_error", msg).getString(), 0xFF6666);
                         relayoutForStatus();
                     } else {
+                        String trimmed = translated != null ? translated.trim() : "";
+                        if (trimmed.isEmpty()) {
+                            setStatus(Component.translatable("screen.editlocale.status.api_error", "Empty response").getString(), 0xFF6666);
+                            relayoutForStatus();
+                            return;
+                        }
                         if (this.translationInput != null) {
-                            this.translationInput.setValue(translated);
+                            this.translationInput.setValue(trimmed);
                             this.translationInput.moveCursorToEnd(false);
                         }
                         setStatus(Component.translatable("screen.editlocale.status.api_done").getString(), 0x93C47D);
@@ -272,10 +290,10 @@ public final class InlineTranslationOverlay {
 
     private void relayoutForStatus() {
         if (this.hostScreen != null) {
-            this.panelHeight = statusMessage.isEmpty() ? 66 : 78;
+            boolean hasStatus = translating || !statusMessage.isEmpty();
+            this.panelHeight = hasStatus ? HEIGHT_WITH_STATUS : HEIGHT_COMPACT;
             if (this.panelY + this.panelHeight > this.hostScreen.height - 6) {
-                this.panelY = Math.max(6, this.hostScreen.height - this.panelHeight - 6);
-                buildWidgets(this.hostScreen, Minecraft.getInstance().font);
+                buildWidgets(this.hostScreen, Minecraft.getInstance().font, hasStatus);
             }
         }
     }
@@ -338,7 +356,8 @@ public final class InlineTranslationOverlay {
         guiGraphics.fillGradient(x1 - 1, y0, x1, y1, 0xFF5000FF, 0xFF28007F);
 
         int contentX = x0 + PADDING;
-        int headerTextMaxW = OVERLAY_WIDTH - PADDING * 2 - 22 - 20;
+        int innerW = OVERLAY_WIDTH - PADDING * 2;
+        int headerTextMaxW = innerW - 20 - 20;
 
         // 1行目: アイテムアイコン + 現在の表示名
         guiGraphics.renderItem(targetStack, contentX, y0 + PADDING);
@@ -364,31 +383,62 @@ public final class InlineTranslationOverlay {
                 false
         );
 
-        // 3行目: 原文キー（その直下にテキストボックスとボタンが並列配置される）
+        // 3行目: 原文キー
         guiGraphics.drawString(
                 font,
-                truncate(font, translationKey, OVERLAY_WIDTH - PADDING * 2),
+                truncate(font, translationKey, innerW),
                 contentX,
-                y0 + 29,
+                y0 + 28,
                 0x8E92A4,
                 false
         );
 
-        // テキストボックス & 並列ボタン群
+        // 4行目: テキストボックス
         if (this.translationInput != null) {
             this.translationInput.render(guiGraphics, mouseX, mouseY, partialTick);
         }
+
+        // 翻訳中インジケータ（テキストボックス直下の往復ローディングバー）
+        if (this.translating) {
+            int barX = contentX;
+            int barY = y0 + 59;
+            int barW = innerW;
+            guiGraphics.fill(barX, barY, barX + barW, barY + 2, 0xFF2A2640);
+
+            int segW = 48;
+            long periodMs = 1200L;
+            double phase = (Util.getMillis() % periodMs) / (double) periodMs;
+            double pos = phase < 0.5 ? (phase * 2.0) : ((1.0 - phase) * 2.0);
+            int segX = barX + (int) Math.round(pos * (barW - segW));
+            guiGraphics.fill(segX, barY, segX + segW, barY + 2, 0xFF56D39A);
+        }
+
+        // 5行目: 操作ボタン群（保存 / 翻訳 / リセット / 閉じる）+ 右上 ⚙
         for (Button button : this.buttons) {
             button.render(guiGraphics, mouseX, mouseY, partialTick);
         }
 
-        // ステータス表示（エラー・翻訳中・完了時）
-        if (!statusMessage.isEmpty()) {
+        // 6行目: ステータス表示（翻訳中はアニメーション付きドットインジケータ）
+        if (this.translating) {
+            int dots = (int) ((Util.getMillis() / 350L) % 4);
+            String baseText = statusMessage.endsWith("...")
+                    ? statusMessage.substring(0, statusMessage.length() - 3)
+                    : statusMessage;
+            String animated = baseText + ".".repeat(dots);
             guiGraphics.drawString(
                     font,
-                    truncate(font, statusMessage, OVERLAY_WIDTH - PADDING * 2),
+                    truncate(font, animated, innerW),
                     contentX,
-                    y0 + 63,
+                    y0 + 86,
+                    0xFFD966,
+                    false
+            );
+        } else if (!statusMessage.isEmpty()) {
+            guiGraphics.drawString(
+                    font,
+                    truncate(font, statusMessage, innerW),
+                    contentX,
+                    y0 + 86,
                     statusColor,
                     false
             );
