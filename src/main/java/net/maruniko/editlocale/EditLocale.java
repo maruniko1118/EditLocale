@@ -4,6 +4,7 @@ import com.mojang.logging.LogUtils;
 import net.maruniko.editlocale.config.EditLocaleConfig;
 import net.maruniko.editlocale.core.LanguageSnapshotManager;
 import net.maruniko.editlocale.gui.EditLocaleConfigScreen;
+import net.maruniko.editlocale.gui.InlineTranslationOverlay;
 import net.maruniko.editlocale.input.EditLocaleKeyMappings;
 import net.maruniko.editlocale.input.HoverTranslateHandler;
 import net.neoforged.api.distmarker.Dist;
@@ -29,7 +30,16 @@ public class EditLocale {
         );
         modEventBus.addListener(this::onRegisterClientReloadListeners);
         modEventBus.addListener(EditLocaleKeyMappings::onRegisterKeyMappings);
+
+        // インライン編集オーバーレイのイベントを先に登録し、編集中のキー入力を優先処理する
+        NeoForge.EVENT_BUS.addListener(InlineTranslationOverlay::onKeyPressedPre);
+        NeoForge.EVENT_BUS.addListener(InlineTranslationOverlay::onCharTypedPre);
+        NeoForge.EVENT_BUS.addListener(InlineTranslationOverlay::onMousePressedPre);
+        NeoForge.EVENT_BUS.addListener(InlineTranslationOverlay::onScreenRenderPost);
+        NeoForge.EVENT_BUS.addListener(InlineTranslationOverlay::onRenderTooltipPre);
+        NeoForge.EVENT_BUS.addListener(InlineTranslationOverlay::onScreenClosing);
         NeoForge.EVENT_BUS.addListener(HoverTranslateHandler::onScreenKeyPressed);
+
         LOGGER.info("EditLocale initialized.");
     }
 

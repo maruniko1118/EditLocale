@@ -5,7 +5,7 @@ import net.maruniko.editlocale.EditLocale;
 import net.maruniko.editlocale.api.TranslationService;
 import net.maruniko.editlocale.core.TranslationOverlayStore;
 import net.maruniko.editlocale.core.TranslationStatusResolver;
-import net.maruniko.editlocale.gui.TranslationEditScreen;
+import net.maruniko.editlocale.gui.InlineTranslationOverlay;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
@@ -46,10 +46,11 @@ public final class HoverTranslateHandler {
     }
 
     public static void onScreenKeyPressed(ScreenEvent.KeyPressed.Pre event) {
-        Screen screen = event.getScreen();
-        if (screen instanceof TranslationEditScreen) {
+        if (InlineTranslationOverlay.INSTANCE.isActive()) {
             return;
         }
+
+        Screen screen = event.getScreen();
 
         // クリエイティブ検索欄など、テキストボックス入力中はホットキーを奪わない
         if (screen.getFocused() instanceof EditBox editBox && editBox.canConsumeInput()) {
@@ -70,22 +71,25 @@ public final class HoverTranslateHandler {
         Minecraft mc = Minecraft.getInstance();
         ItemStack targetStack = hoveredItem.get().copy();
         String translationKey = targetStack.getDescriptionId();
+        int[] anchor = computeAnchor(mc, screen);
 
-        // 登録済みキーは編集ポップアップを開く
+        // 登録済みキーはインベントリ上にインライン編集オーバーレイを開く
         if (TranslationStatusResolver.isRegistered(translationKey)) {
-            mc.setScreen(new TranslationEditScreen(screen, targetStack));
+            InlineTranslationOverlay.INSTANCE.open(screen, targetStack, anchor[0], anchor[1], null);
             return;
         }
 
-        // 未登録キーはポップアップを開かず裏でそのままAPI翻訳し、エラー時のみポップアップを開く
-        translateUnregisteredInBackground(mc, screen, targetStack, translationKey);
+        // 未登録キーはオーバーレイを開かず裏でそのままAPI翻訳し、エラー時のみオーバーレイを開く
+        translateUnregisteredInBackground(mc, screen, targetStack, translationKey, anchor[0], anchor[1]);
     }
 
     private static void translateUnregisteredInBackground(
             Minecraft mc,
             Screen sourceScreen,
             ItemStack targetStack,
-            String translationKey
+            String translationKey,
+            int anchorX,
+            int anchorY
     ) {
         if (!IN_FLIGHT_KEYS.add(translationKey)) {
             return;
@@ -106,14 +110,14 @@ public final class HoverTranslateHandler {
                                 ? cause.getMessage()
                                 : cause.getClass().getSimpleName();
                         EditLocale.LOGGER.warn("Background translation failed for '{}': {}", translationKey, errorMessage);
-                        openErrorPopup(mc, sourceScreen, targetStack, errorMessage);
+                        openErrorOverlay(mc, sourceScreen, targetStack, anchorX, anchorY, errorMessage);
                         return;
                     }
 
                     String trimmed = translated != null ? translated.trim() : "";
                     if (trimmed.isEmpty()) {
                         EditLocale.LOGGER.warn("Background translation returned empty text for '{}'.", translationKey);
-                        openErrorPopup(mc, sourceScreen, targetStack, "Empty translation response.");
+                        openErrorOverlay(mc, sourceScreen, targetStack, anchorX, anchorY, "Empty translation response.");
                         return;
                     }
 
@@ -122,12 +126,32 @@ public final class HoverTranslateHandler {
                 }));
     }
 
-    private static void openErrorPopup(Minecraft mc, Screen sourceScreen, ItemStack targetStack, String errorMessage) {
-        if (mc.screen instanceof TranslationEditScreen) {
+    private static void openErrorOverlay(
+            Minecraft mc,
+            Screen sourceScreen,
+            ItemStack targetStack,
+            int anchorX,
+            int anchorY,
+            String errorMessage
+    ) {
+        if (InlineTranslationOverlay.INSTANCE.isActive()) {
             return;
         }
-        Screen parent = mc.screen != null ? mc.screen : sourceScreen;
-        mc.setScreen(new TranslationEditScreen(parent, targetStack, errorMessage));
+        Screen targetScreen = mc.screen != null ? mc.screen : sourceScreen;
+        if (targetScreen != null) {
+            InlineTranslationOverlay.INSTANCE.open(targetScreen, targetStack, anchorX, anchorY, errorMessage);
+        }
+    }
+
+    private static int[] computeAnchor(Minecraft mc, Screen screen) {
+        int scaledW = mc.getWindow().getGuiScaledWidth();
+        int scaledH = mc.getWindow().getGuiScaledHeight();
+        int rawW = Math.max(1, mc.getWindow().getScreenWidth());
+        int rawH = Math.max(1, mc.getWindow().getScreenHeight());
+
+        int mouseX = (int) (mc.mouseHandler.xpos() * scaledW / rawW);
+        int mouseY = (int) (mc.mouseHandler.ypos() * scaledH / rawH);
+        return new int[]{mouseX, mouseY};
     }
 
     private static Optional<ItemStack> findHoveredItem(Screen screen) {
