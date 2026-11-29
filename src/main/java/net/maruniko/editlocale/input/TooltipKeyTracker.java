@@ -22,10 +22,13 @@ import java.util.Set;
 /**
  * 画面上に描画されているツールチップから ItemStack および翻訳キー一覧を自動捕捉するトラッカー。
  * RenderTooltipEvent.GatherComponents を利用することで、バニラ/MODインベントリだけでなく
- * JEI・EMI・REI やアイテム以外のGUIツールチップからも翻訳キーを抽出できる。
+ * JEI・EMI・REI やアイテム以外のGUIツールチップ、さらに Shift 押下で展開される詳細ツールチップにも対応する。
  */
 public final class TooltipKeyTracker {
     public static final TooltipKeyTracker INSTANCE = new TooltipKeyTracker();
+
+    // 同一アイテムに対して Shift 押下前後のツールチップキーを統合保持する猶予時間
+    private static final long SAME_ITEM_MERGE_WINDOW_MS = 2500L;
 
     private volatile TooltipSnapshot lastSnapshot;
 
@@ -65,6 +68,7 @@ public final class TooltipKeyTracker {
     }
 
     private void capture(ItemStack itemStack, List<Either<FormattedText, TooltipComponent>> elements) {
+        long now = Util.getMillis();
         Set<String> keys = new LinkedHashSet<>();
 
         ItemStack stackCopy = (itemStack != null && !itemStack.isEmpty()) ? itemStack.copy() : ItemStack.EMPTY;
@@ -80,9 +84,24 @@ public final class TooltipKeyTracker {
             });
         }
 
-        if (!keys.isEmpty()) {
-            this.lastSnapshot = new TooltipSnapshot(stackCopy, List.copyOf(keys), Util.getMillis());
+        if (keys.isEmpty()) {
+            return;
         }
+
+        // 同一アイテムの直近スナップショットがあればキーをマージ（Shift押下で開いた詳細ツールチップのキーを保持）
+        TooltipSnapshot prev = this.lastSnapshot;
+        if (prev != null
+                && !stackCopy.isEmpty()
+                && !prev.itemStack().isEmpty()
+                && (now - prev.capturedAtMillis()) <= SAME_ITEM_MERGE_WINDOW_MS
+                && ItemStack.isSameItemSameComponents(stackCopy, prev.itemStack())) {
+            Set<String> merged = new LinkedHashSet<>(prev.translationKeys());
+            merged.addAll(keys);
+            this.lastSnapshot = new TooltipSnapshot(stackCopy, List.copyOf(merged), now);
+            return;
+        }
+
+        this.lastSnapshot = new TooltipSnapshot(stackCopy, List.copyOf(keys), now);
     }
 
     /**
