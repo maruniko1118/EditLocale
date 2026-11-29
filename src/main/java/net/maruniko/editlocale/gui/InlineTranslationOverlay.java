@@ -30,9 +30,9 @@ import java.util.concurrent.CompletionException;
 /**
  * インベントリ等の画面を開いたまま、アイテム横にツールチップ風の編集オーバーレイを重ねて表示するコントローラ。
  * - ヘッダー: アイコン / アイテム名 / アイテムID / 設定(⚙) / 閉じる(×)
- * - メイン項目: 英語名 + 自動改行拡張テキストボックス + [翻訳] [リセット]
- * - サブ項目(複数キー時): ドロップダウン（全翻訳済み=緑矢印 / 未翻訳あり=オレンジ矢印、
- *   展開リスト各行の右側に翻訳済み=緑バー / 未翻訳=オレンジバー）+ 選択中サブ項目のテキストボックス + [翻訳] [リセット]
+ * - メイン項目: 英語名（自動折り返し） + 自動改行拡張テキストボックス（文字数制限表示なし） + [翻訳] [リセット]
+ * - サブ項目(複数キー時): ドロップダウン枠（全翻訳済み=緑矢印 / 未翻訳あり=オレンジ矢印）＋ 枠外に件数 (1/N)
+ *   ドロップダウン展開時はオーバーレイ全体の高さを自動拡張し、必要に応じてクリック＆ドラッグ操作可能なスクロールバーを表示
  * - フッター: 左下 modId / 右下 [保存]
  * - ドラッグ移動・外周エッジリサイズに対応
  */
@@ -41,20 +41,19 @@ public final class InlineTranslationOverlay {
 
     private static final int DEFAULT_WIDTH = 286;
     private static final int MIN_WIDTH = 224;
-    private static final int MAX_WIDTH = 520;
-    private static final int MAX_HEIGHT = 360;
+    private static final int MAX_WIDTH = 540;
     private static final int PADDING = 6;
     private static final int Z_OFFSET = 500;
     private static final int EDGE_MARGIN = 4;
     private static final int LINE_HEIGHT = 9;
     private static final int MIN_INPUT_HEIGHT = 18;
-    private static final int MAX_INPUT_HEIGHT = 72;
+    private static final int MAX_INPUT_HEIGHT = 108;
     private static final int TRANSLATE_BTN_W = 34;
     private static final int RESET_BTN_W = 44;
     private static final int ROW_BTN_GAP = 3;
     private static final int DROPDOWN_HEADER_H = 16;
-    private static final int DROPDOWN_ROW_H = 14;
-    private static final int MAX_DROPDOWN_ROWS = 5;
+    private static final int DROPDOWN_SCROLLBAR_W = 6;
+    private static final int MAX_DROPDOWN_VIEW_H = 120;
     private static final int STATUS_LINE_HEIGHT = 10;
 
     private static final int COLOR_TRANSLATED_BAR = 0xFF56D39A;   // 緑
@@ -72,6 +71,11 @@ public final class InlineTranslationOverlay {
         final String initialTranslation;
         String draftText;
         boolean translating;
+
+        // ドロップダウン描画用キャッシュ
+        int dropdownRelY;
+        int dropdownRowH;
+        List<FormattedCharSequence> dropdownWrappedLabel = List.of();
 
         KeyEntry(String key) {
             this.key = key;
@@ -96,6 +100,8 @@ public final class InlineTranslationOverlay {
     private int selectedSubIndex = 0;
     private boolean dropdownOpen = false;
     private int dropdownScrollOffset = 0;
+    private int dropdownTotalContentH = 0;
+    private int dropdownViewH = 0;
 
     // フォーカス対象: 0 = メイン入力欄, 1 = サブ入力欄
     private int activeInputSlot = 0;
@@ -109,8 +115,9 @@ public final class InlineTranslationOverlay {
     private int panelHeight = 130;
     private int customHeight = 0;
 
-    // 移動・リサイズ状態
+    // 移動・リサイズ・スクロールバードラッグ状態
     private boolean draggingMove = false;
+    private boolean draggingScrollbar = false;
     private int resizeEdges = 0;
     private double dragStartMouseX;
     private double dragStartMouseY;
@@ -118,6 +125,7 @@ public final class InlineTranslationOverlay {
     private int dragStartY;
     private int dragStartW;
     private int dragStartH;
+    private int dragStartScroll;
 
     // ウィジェット
     private Button settingsButton;
@@ -134,11 +142,15 @@ public final class InlineTranslationOverlay {
     private Button subTranslateBtn;
     private Button subResetBtn;
     private int subInputHeight = MIN_INPUT_HEIGHT;
+    private List<FormattedCharSequence> wrappedSubEnglish = List.of();
 
-    // レイアウト計算済み Y 座標
+    // レイアウト計算済み座標
     private int primaryEnglishY;
     private int primaryInputY;
     private int dropdownHeaderY;
+    private int dropdownBoxWidth;
+    private int dropdownListY;
+    private int subEnglishY;
     private int subInputY;
     private int footerY;
     private int statusY;
@@ -185,6 +197,7 @@ public final class InlineTranslationOverlay {
         this.openedAtMillis = Util.getMillis();
         this.ignoreInitialChar = true;
         this.draggingMove = false;
+        this.draggingScrollbar = false;
         this.resizeEdges = 0;
         this.statusMessage = "";
 
@@ -194,8 +207,8 @@ public final class InlineTranslationOverlay {
         createWidgets(font);
 
         boolean primaryRegistered = TranslationStatusResolver.isRegistered(this.primaryEntry.key);
-        int desiredH = computeMinPanelHeight(font, primaryRegistered ? 0 : 1);
-        int maxAllowedH = Math.max(desiredH, Math.min(MAX_HEIGHT, screen.height - 12));
+        int desiredH = computeRequiredPanelHeight(font, primaryRegistered ? 0 : 1, screen.height - 12);
+        int maxAllowedH = Math.max(desiredH, screen.height - 12);
         this.panelHeight = Math.max(desiredH, Math.min(Math.max(desiredH, this.customHeight), maxAllowedH));
 
         int x = anchorX + 12;
@@ -214,7 +227,6 @@ public final class InlineTranslationOverlay {
         focusInputSlot(0);
         this.active = true;
 
-        // 初回オープン時にメイン項目が未登録の場合は自動でAPI翻訳を開始
         if (!primaryRegistered) {
             triggerApiTranslation(this.primaryEntry);
         }
@@ -223,6 +235,7 @@ public final class InlineTranslationOverlay {
     public void close() {
         this.active = false;
         this.draggingMove = false;
+        this.draggingScrollbar = false;
         this.resizeEdges = 0;
         this.dropdownOpen = false;
         this.hostScreen = null;
@@ -279,6 +292,16 @@ public final class InlineTranslationOverlay {
 
     private int getInputWidth() {
         return Math.max(76, getInnerWidth() - TRANSLATE_BTN_W - RESET_BTN_W - ROW_BTN_GAP * 2);
+    }
+
+    private String getSubCounterText() {
+        return (this.selectedSubIndex + 1) + "/" + this.subEntries.size();
+    }
+
+    private int computeDropdownBoxWidth(Font font) {
+        int innerW = getInnerWidth();
+        int counterW = font.width(getSubCounterText()) + 6;
+        return Math.max(80, innerW - counterW);
     }
 
     private void createWidgets(Font font) {
@@ -344,13 +367,15 @@ public final class InlineTranslationOverlay {
         updateAllButtonStates();
     }
 
+    /**
+     * 文字数制限カウンターを表示させないため setCharacterLimit を呼ばずに MultiLineEditBox を生成する。
+     */
     private MultiLineEditBox createMultiLineInput(Font font, KeyEntry entry, int width, int height, boolean isPrimary) {
         MultiLineEditBox box = new MultiLineEditBox(
                 font, 0, 0, width, height,
                 Component.empty(),
                 Component.translatable("screen.editlocale.edit.input")
         );
-        box.setCharacterLimit(1024);
         box.setValue(entry.draftText);
         box.setValueListener(newVal -> {
             entry.draftText = newVal;
@@ -399,22 +424,52 @@ public final class InlineTranslationOverlay {
         return this.statusMessage.split("\n", -1).length;
     }
 
-    private int computeMinPanelHeight(Font font, int statusLines) {
+    private void layoutDropdownEntries(Font font, int boxWidth, boolean withScrollbar) {
+        int barAndPad = 4 + 4 + 3 + 3 + (withScrollbar ? DROPDOWN_SCROLLBAR_W + 2 : 0);
+        int textW = Math.max(24, boxWidth - barAndPad);
+        int curY = 0;
+        for (KeyEntry entry : this.subEntries) {
+            String label = !entry.draftText.isBlank() ? entry.draftText : entry.baseEnglish;
+            List<FormattedCharSequence> lines = font.split(Component.literal(label), textW);
+            if (lines.isEmpty()) {
+                lines = List.of(FormattedCharSequence.EMPTY);
+            }
+            // 長文も折り返し（1項目最大3行）で読みやすく表示
+            if (lines.size() > 3) {
+                lines = lines.subList(0, 3);
+            }
+            entry.dropdownWrappedLabel = lines;
+            entry.dropdownRelY = curY;
+            entry.dropdownRowH = lines.size() * LINE_HEIGHT + 5;
+            curY += entry.dropdownRowH;
+        }
+        this.dropdownTotalContentH = curY;
+    }
+
+    private int computeBaseHeightWithoutDropdown(Font font, int statusLines) {
         int innerW = getInnerWidth();
         int inputW = getInputWidth();
 
-        List<FormattedCharSequence> wrapped = font.split(Component.literal(this.primaryEntry.baseEnglish), innerW);
-        this.wrappedPrimaryEnglish = wrapped.size() > 2 ? wrapped.subList(0, 2) : wrapped;
+        this.wrappedPrimaryEnglish = font.split(Component.literal(this.primaryEntry.baseEnglish), innerW);
+        if (this.wrappedPrimaryEnglish.isEmpty()) {
+            this.wrappedPrimaryEnglish = List.of(FormattedCharSequence.EMPTY);
+        }
         this.primaryInputHeight = computeInputHeight(font, this.primaryEntry.draftText, inputW);
 
         int y = PADDING + 22 + 4; // header + divider
-        y += Math.max(1, this.wrappedPrimaryEnglish.size()) * LINE_HEIGHT + 2; // 英語名
+        y += this.wrappedPrimaryEnglish.size() * LINE_HEIGHT + 2; // 英語名（全文折り返し）
         y += Math.max(this.primaryInputHeight, 18) + 6; // メイン入力行 + 余白
 
         if (hasSubEntries()) {
             KeyEntry sub = getSelectedSubEntry();
+            this.wrappedSubEnglish = font.split(Component.literal(sub.baseEnglish), innerW);
+            if (this.wrappedSubEnglish.isEmpty()) {
+                this.wrappedSubEnglish = List.of(FormattedCharSequence.EMPTY);
+            }
             this.subInputHeight = computeInputHeight(font, sub.draftText, inputW);
-            y += DROPDOWN_HEADER_H + 3; // ドロップダウン行
+
+            y += DROPDOWN_HEADER_H + 3; // ドロップダウンヘッダー
+            y += this.wrappedSubEnglish.size() * LINE_HEIGHT + 2; // 選択中サブ英語原文（全文折り返し）
             y += Math.max(this.subInputHeight, 18) + 6; // サブ入力行 + 余白
         }
 
@@ -425,13 +480,65 @@ public final class InlineTranslationOverlay {
         return y;
     }
 
+    private int computeRequiredPanelHeight(Font font, int statusLines, int maxAvailableHeight) {
+        int baseH = computeBaseHeightWithoutDropdown(font, statusLines);
+        if (!this.dropdownOpen || !hasSubEntries()) {
+            this.dropdownViewH = 0;
+            this.dropdownTotalContentH = 0;
+            return baseH;
+        }
+
+        this.dropdownBoxWidth = computeDropdownBoxWidth(font);
+        layoutDropdownEntries(font, this.dropdownBoxWidth, false);
+        int desiredDropdownH = this.dropdownTotalContentH + 2;
+
+        int maxDropdownByScreen = Math.max(36, Math.min(MAX_DROPDOWN_VIEW_H, maxAvailableHeight - baseH - 4));
+        boolean needsScroll = desiredDropdownH > maxDropdownByScreen;
+        if (needsScroll) {
+            layoutDropdownEntries(font, this.dropdownBoxWidth, true);
+            this.dropdownViewH = maxDropdownByScreen;
+        } else {
+            this.dropdownViewH = desiredDropdownH;
+        }
+        return baseH + this.dropdownViewH + 4;
+    }
+
+    private boolean isDropdownScrollable() {
+        return this.dropdownOpen && this.dropdownTotalContentH > Math.max(1, this.dropdownViewH - 2);
+    }
+
+    private int getDropdownMaxScroll() {
+        return Math.max(0, this.dropdownTotalContentH - Math.max(1, this.dropdownViewH - 2));
+    }
+
     private void syncLayout(Font font, boolean recreateInputs) {
         int innerW = getInnerWidth();
         int inputW = getInputWidth();
+        int maxScreenH = this.hostScreen != null ? this.hostScreen.height - 12 : 340;
 
-        List<FormattedCharSequence> wrapped = font.split(Component.literal(this.primaryEntry.baseEnglish), innerW);
-        this.wrappedPrimaryEnglish = wrapped.size() > 2 ? wrapped.subList(0, 2) : wrapped;
-        this.primaryInputHeight = computeInputHeight(font, this.primaryEntry.draftText, inputW);
+        int requiredH = computeRequiredPanelHeight(font, getStatusLineCount(), maxScreenH);
+        if (this.panelHeight < requiredH) {
+            this.panelHeight = Math.min(requiredH, maxScreenH);
+        }
+
+        // ユーザーが縦リサイズして余裕がある場合はドロップダウン表示領域にも配分
+        if (this.dropdownOpen && hasSubEntries()) {
+            int baseH = computeBaseHeightWithoutDropdown(font, getStatusLineCount());
+            int extraForDropdown = Math.max(36, this.panelHeight - baseH - 4);
+            this.dropdownBoxWidth = computeDropdownBoxWidth(font);
+            layoutDropdownEntries(font, this.dropdownBoxWidth, false);
+            int desiredDropdownH = this.dropdownTotalContentH + 2;
+            if (desiredDropdownH > extraForDropdown) {
+                layoutDropdownEntries(font, this.dropdownBoxWidth, true);
+                this.dropdownViewH = extraForDropdown;
+            } else {
+                this.dropdownViewH = desiredDropdownH;
+            }
+            this.dropdownScrollOffset = Math.max(0, Math.min(this.dropdownScrollOffset, getDropdownMaxScroll()));
+        } else {
+            this.dropdownBoxWidth = hasSubEntries() ? computeDropdownBoxWidth(font) : innerW;
+            this.dropdownViewH = 0;
+        }
 
         if (recreateInputs || this.primaryInput == null) {
             boolean wasFocused = this.primaryInput != null && this.primaryInput.isFocused();
@@ -444,7 +551,6 @@ public final class InlineTranslationOverlay {
 
         if (hasSubEntries()) {
             KeyEntry sub = getSelectedSubEntry();
-            this.subInputHeight = computeInputHeight(font, sub.draftText, inputW);
             if (recreateInputs || this.subInput == null) {
                 boolean wasFocused = this.subInput != null && this.subInput.isFocused();
                 this.subInput = createMultiLineInput(font, sub, inputW, this.subInputHeight, false);
@@ -467,7 +573,7 @@ public final class InlineTranslationOverlay {
 
         // メイン項目
         this.primaryEnglishY = this.panelY + PADDING + 22 + 4;
-        this.primaryInputY = this.primaryEnglishY + Math.max(1, this.wrappedPrimaryEnglish.size()) * LINE_HEIGHT + 2;
+        this.primaryInputY = this.primaryEnglishY + this.wrappedPrimaryEnglish.size() * LINE_HEIGHT + 2;
 
         if (this.primaryInput != null) {
             this.primaryInput.setPosition(contentX, this.primaryInputY);
@@ -482,10 +588,19 @@ public final class InlineTranslationOverlay {
 
         int cursorY = this.primaryInputY + Math.max(this.primaryInputHeight, 18) + 6;
 
-        // サブ項目（ドロップダウン + 選択中サブ入力欄）
+        // サブ項目（ドロップダウン + 展開時はパネル内リスト + 選択中英語原文 + 入力欄）
         if (hasSubEntries()) {
             this.dropdownHeaderY = cursorY;
-            this.subInputY = this.dropdownHeaderY + DROPDOWN_HEADER_H + 3;
+            cursorY = this.dropdownHeaderY + DROPDOWN_HEADER_H + 3;
+
+            if (this.dropdownOpen && this.dropdownViewH > 0) {
+                this.dropdownListY = this.dropdownHeaderY + DROPDOWN_HEADER_H + 1;
+                cursorY = this.dropdownListY + this.dropdownViewH + 3;
+            }
+
+            this.subEnglishY = cursorY;
+            this.subInputY = this.subEnglishY + this.wrappedSubEnglish.size() * LINE_HEIGHT + 2;
+
             if (this.subInput != null) {
                 this.subInput.setPosition(contentX, this.subInputY);
             }
@@ -498,7 +613,7 @@ public final class InlineTranslationOverlay {
             cursorY = this.subInputY + Math.max(this.subInputHeight, 18) + 6;
         }
 
-        // フッター（下部寄せ：リサイズで縦を伸ばした時も最下部に綺麗に収まる）
+        // フッター
         int statusLines = getStatusLineCount();
         int statusBlockH = statusLines > 0 ? (3 + statusLines * STATUS_LINE_HEIGHT) : 0;
         this.footerY = Math.max(cursorY, this.panelY + this.panelHeight - PADDING - statusBlockH - 18);
@@ -513,13 +628,34 @@ public final class InlineTranslationOverlay {
         if (this.hostScreen == null) {
             return;
         }
-        int minH = computeMinPanelHeight(font, getStatusLineCount());
-        int maxH = Math.max(minH, Math.min(MAX_HEIGHT, this.hostScreen.height - 12));
-        this.panelHeight = Math.max(minH, Math.min(Math.max(minH, this.customHeight), maxH));
+        int maxH = this.hostScreen.height - 12;
+        int requiredH = computeRequiredPanelHeight(font, getStatusLineCount(), maxH);
+        if (this.dropdownOpen) {
+            this.panelHeight = Math.min(Math.max(requiredH, this.customHeight), maxH);
+        } else {
+            this.panelHeight = Math.max(requiredH, Math.min(Math.max(requiredH, this.customHeight), maxH));
+        }
         if (this.panelY + this.panelHeight > this.hostScreen.height - 6) {
             this.panelY = Math.max(6, this.hostScreen.height - this.panelHeight - 6);
         }
         syncLayout(font, false);
+    }
+
+    private void toggleDropdown(boolean open) {
+        this.dropdownOpen = open;
+        this.draggingScrollbar = false;
+        if (this.hostScreen != null) {
+            Font font = Minecraft.getInstance().font;
+            int maxH = this.hostScreen.height - 12;
+            int requiredH = computeRequiredPanelHeight(font, getStatusLineCount(), maxH);
+            this.panelHeight = open
+                    ? Math.min(Math.max(requiredH, this.customHeight), maxH)
+                    : Math.max(requiredH, Math.min(Math.max(requiredH, this.customHeight), maxH));
+            if (this.panelY + this.panelHeight > this.hostScreen.height - 6) {
+                this.panelY = Math.max(6, this.hostScreen.height - this.panelHeight - 6);
+            }
+            syncLayout(font, false);
+        }
     }
 
     private void focusInputSlot(int slot) {
@@ -538,14 +674,13 @@ public final class InlineTranslationOverlay {
         }
         int clamped = Math.max(0, Math.min(index, this.subEntries.size() - 1));
         this.selectedSubIndex = clamped;
-        this.dropdownOpen = false;
         Font font = Minecraft.getInstance().font;
         KeyEntry sub = getSelectedSubEntry();
         int inputW = getInputWidth();
         this.subInputHeight = computeInputHeight(font, sub.draftText, inputW);
         this.subInput = createMultiLineInput(font, sub, inputW, this.subInputHeight, false);
         updateAllButtonStates();
-        relayoutForContent(font);
+        toggleDropdown(false);
         focusInputSlot(1);
     }
 
@@ -728,43 +863,82 @@ public final class InlineTranslationOverlay {
         return edges;
     }
 
-    private int getDropdownListTopY() {
-        return this.dropdownHeaderY + DROPDOWN_HEADER_H + 1;
-    }
-
-    private int getVisibleDropdownRows() {
-        return Math.min(this.subEntries.size(), MAX_DROPDOWN_ROWS);
-    }
-
-    private int getDropdownListHeight() {
-        return getVisibleDropdownRows() * DROPDOWN_ROW_H + 2;
-    }
-
     private boolean isInDropdownHeader(double mouseX, double mouseY) {
         if (!hasSubEntries()) {
             return false;
         }
         int x0 = this.panelX + PADDING;
-        int x1 = this.panelX + this.panelWidth - PADDING;
+        int x1 = x0 + this.dropdownBoxWidth;
         return mouseX >= x0 && mouseX <= x1
                 && mouseY >= this.dropdownHeaderY && mouseY <= this.dropdownHeaderY + DROPDOWN_HEADER_H;
     }
 
+    private int getScrollbarX0() {
+        return this.panelX + PADDING + this.dropdownBoxWidth - DROPDOWN_SCROLLBAR_W - 1;
+    }
+
+    private int getScrollbarTrackY0() {
+        return this.dropdownListY + 2;
+    }
+
+    private int getScrollbarTrackH() {
+        return Math.max(10, this.dropdownViewH - 4);
+    }
+
+    private int getScrollbarThumbH() {
+        int trackH = getScrollbarTrackH();
+        int viewInner = Math.max(1, this.dropdownViewH - 2);
+        return Math.max(14, trackH * viewInner / Math.max(1, this.dropdownTotalContentH));
+    }
+
+    private int getScrollbarThumbY() {
+        int trackY = getScrollbarTrackY0();
+        int trackH = getScrollbarTrackH();
+        int thumbH = getScrollbarThumbH();
+        int maxScroll = getDropdownMaxScroll();
+        return trackY + (maxScroll > 0 ? (trackH - thumbH) * this.dropdownScrollOffset / maxScroll : 0);
+    }
+
+    private boolean isInDropdownScrollbar(double mouseX, double mouseY) {
+        if (!isDropdownScrollable()) {
+            return false;
+        }
+        int sx0 = getScrollbarX0();
+        int sx1 = sx0 + DROPDOWN_SCROLLBAR_W;
+        int sy0 = this.dropdownListY;
+        int sy1 = this.dropdownListY + this.dropdownViewH;
+        return mouseX >= sx0 - 1 && mouseX <= sx1 + 1 && mouseY >= sy0 && mouseY <= sy1;
+    }
+
+    private void jumpScrollbarTo(double mouseY) {
+        int trackY = getScrollbarTrackY0();
+        int trackH = getScrollbarTrackH();
+        int thumbH = getScrollbarThumbH();
+        int usable = Math.max(1, trackH - thumbH);
+        double ratio = (mouseY - trackY - thumbH / 2.0) / usable;
+        ratio = Math.max(0.0, Math.min(1.0, ratio));
+        this.dropdownScrollOffset = (int) Math.round(ratio * getDropdownMaxScroll());
+    }
+
     private int hitTestDropdownList(double mouseX, double mouseY) {
-        if (!this.dropdownOpen || !hasSubEntries()) {
+        if (!this.dropdownOpen || !hasSubEntries() || this.dropdownViewH <= 0) {
             return -1;
         }
         int x0 = this.panelX + PADDING;
-        int x1 = this.panelX + this.panelWidth - PADDING;
-        int y0 = getDropdownListTopY() + 1;
-        int rows = getVisibleDropdownRows();
-        int y1 = y0 + rows * DROPDOWN_ROW_H;
+        int x1 = isDropdownScrollable() ? getScrollbarX0() - 1 : x0 + this.dropdownBoxWidth;
+        int y0 = this.dropdownListY + 1;
+        int y1 = this.dropdownListY + this.dropdownViewH - 1;
         if (mouseX < x0 || mouseX > x1 || mouseY < y0 || mouseY >= y1) {
             return -1;
         }
-        int row = (int) ((mouseY - y0) / DROPDOWN_ROW_H);
-        int idx = this.dropdownScrollOffset + row;
-        return (idx >= 0 && idx < this.subEntries.size()) ? idx : -1;
+        double localY = (mouseY - y0) + this.dropdownScrollOffset;
+        for (int i = 0; i < this.subEntries.size(); i++) {
+            KeyEntry entry = this.subEntries.get(i);
+            if (localY >= entry.dropdownRelY && localY < entry.dropdownRelY + entry.dropdownRowH) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     // ===== Event Handlers =====
@@ -890,10 +1064,9 @@ public final class InlineTranslationOverlay {
             this.closeXButton.render(guiGraphics, mouseX, mouseY, partialTick);
         }
 
-        // ヘッダー区切り線
         guiGraphics.fill(contentX, y0 + PADDING + 22, x1 - PADDING, y0 + PADDING + 23, 0x40A0A8C0);
 
-        // ===== メイン項目（英語名 + テキストボックス + [翻訳] [リセット]） =====
+        // ===== メイン項目（英語名（自動折り返し） + テキストボックス + [翻訳] [リセット]） =====
         int enY = this.primaryEnglishY;
         for (FormattedCharSequence line : this.wrappedPrimaryEnglish) {
             guiGraphics.drawString(font, line, contentX, enY, 0xA8C7FA, false);
@@ -913,11 +1086,11 @@ public final class InlineTranslationOverlay {
             renderLoadingBar(guiGraphics, contentX, this.primaryInput.getY() + this.primaryInput.getHeight() + 1, inputW);
         }
 
-        // ===== サブ項目（ドロップダウン + 選択中テキストボックス + [翻訳] [リセット]） =====
+        // ===== サブ項目（ドロップダウン枠 + 枠外に 1/N + 展開リスト + 選択中英語原文 + 入力欄） =====
         if (hasSubEntries()) {
             KeyEntry sub = getSelectedSubEntry();
             int ddX0 = contentX;
-            int ddX1 = x1 - PADDING;
+            int ddX1 = ddX0 + this.dropdownBoxWidth;
             int ddY0 = this.dropdownHeaderY;
             int ddY1 = ddY0 + DROPDOWN_HEADER_H;
 
@@ -930,20 +1103,43 @@ public final class InlineTranslationOverlay {
             String arrow = this.dropdownOpen ? "▼" : "▶";
             guiGraphics.drawString(font, arrow, ddX0 + 4, ddY0 + 4, arrowColor, false);
 
-            // 選択中サブキーの英語原文とインデックス
-            String subHeader = sub.baseEnglish + " (" + (this.selectedSubIndex + 1) + "/" + this.subEntries.size() + ")";
+            // ドロップダウン内のラベル（件数は枠外へ配置したためテキストのみ）
+            String ddLabel = !sub.draftText.isBlank() ? sub.draftText : sub.baseEnglish;
             guiGraphics.drawString(
                     font,
-                    truncate(font, subHeader, (ddX1 - ddX0) - 22),
+                    truncate(font, ddLabel, Math.max(20, (ddX1 - ddX0) - 24)),
                     ddX0 + 15,
                     ddY0 + 4,
                     0xD8E2F4,
                     false
             );
 
-            // 選択中サブキーの右端にもステータス縦バーを表示
+            // 選択中サブキーの右端ステータス縦バー
             int subStatusColor = sub.isEffectivelyTranslated() ? COLOR_TRANSLATED_BAR : COLOR_UNTRANSLATED_BAR;
             guiGraphics.fill(ddX1 - 4, ddY0 + 2, ddX1 - 2, ddY1 - 2, subStatusColor);
+
+            // ドロップダウンの外側（右横）に件数カウンター (1/N) を配置
+            String counterText = getSubCounterText();
+            guiGraphics.drawString(
+                    font,
+                    counterText,
+                    x1 - PADDING - font.width(counterText),
+                    ddY0 + 4,
+                    0xA0B0C8,
+                    false
+            );
+
+            // ドロップダウン展開リスト（パネル内に収まり、オーバーレイ自体が自動拡張される）
+            if (this.dropdownOpen && this.dropdownViewH > 0) {
+                renderInlineDropdownList(guiGraphics, font, mouseX, mouseY);
+            }
+
+            // 選択中サブキーの英語原文（長文時は改行・折り返し）
+            int subEnY = this.subEnglishY;
+            for (FormattedCharSequence line : this.wrappedSubEnglish) {
+                guiGraphics.drawString(font, line, contentX, subEnY, 0xA8C7FA, false);
+                subEnY += LINE_HEIGHT;
+            }
 
             // サブ入力欄とボタン
             if (this.subInput != null) {
@@ -993,76 +1189,72 @@ public final class InlineTranslationOverlay {
             }
         }
 
-        // ===== ドロップダウン展開リスト（最前面に重ね描画） =====
-        if (this.dropdownOpen && hasSubEntries()) {
-            renderDropdownMenu(guiGraphics, font, mouseX, mouseY);
-        }
-
         guiGraphics.pose().popPose();
     }
 
-    private void renderDropdownMenu(GuiGraphics guiGraphics, Font font, int mouseX, int mouseY) {
+    private void renderInlineDropdownList(GuiGraphics guiGraphics, Font font, int mouseX, int mouseY) {
         int x0 = this.panelX + PADDING;
-        int x1 = this.panelX + this.panelWidth - PADDING;
-        int y0 = getDropdownListTopY();
-        int visibleRows = getVisibleDropdownRows();
-        int h = getDropdownListHeight();
+        int x1 = x0 + this.dropdownBoxWidth;
+        int y0 = this.dropdownListY;
+        int y1 = y0 + this.dropdownViewH;
 
-        guiGraphics.pose().pushPose();
-        guiGraphics.pose().translate(0.0F, 0.0F, 50.0F);
+        guiGraphics.fill(x0, y0, x1, y1, 0xFA141624);
+        guiGraphics.renderOutline(x0, y0, x1 - x0, this.dropdownViewH, 0xFF7CC4FF);
 
-        guiGraphics.fill(x0, y0, x1, y0 + h, 0xFA141624);
-        guiGraphics.renderOutline(x0, y0, x1 - x0, h, 0xFF7CC4FF);
-
-        int hoveredIdx = hitTestDropdownList(mouseX, mouseY);
-        boolean hasScrollbar = this.subEntries.size() > MAX_DROPDOWN_ROWS;
-        int rightBarX1 = hasScrollbar ? x1 - 5 : x1 - 2;
+        boolean scrollable = isDropdownScrollable();
+        int hoveredIdx = this.draggingScrollbar ? -1 : hitTestDropdownList(mouseX, mouseY);
+        int rightBarX1 = scrollable ? getScrollbarX0() - 2 : x1 - 2;
         int rightBarX0 = rightBarX1 - 3;
 
-        for (int r = 0; r < visibleRows; r++) {
-            int idx = this.dropdownScrollOffset + r;
-            if (idx >= this.subEntries.size()) {
-                break;
+        guiGraphics.enableScissor(x0 + 1, y0 + 1, x1 - 1, y1 - 1);
+        for (int i = 0; i < this.subEntries.size(); i++) {
+            KeyEntry entry = this.subEntries.get(i);
+            int rowTop = (y0 + 1) + entry.dropdownRelY - this.dropdownScrollOffset;
+            int rowBottom = rowTop + entry.dropdownRowH;
+            if (rowBottom < y0 + 1 || rowTop > y1 - 1) {
+                continue;
             }
-            KeyEntry entry = this.subEntries.get(idx);
-            int rowY = y0 + 1 + r * DROPDOWN_ROW_H;
-            boolean isSelected = (idx == this.selectedSubIndex);
-            boolean isHovered = (idx == hoveredIdx);
+
+            boolean isSelected = (i == this.selectedSubIndex);
+            boolean isHovered = (i == hoveredIdx);
+            int rowFillRight = scrollable ? getScrollbarX0() - 1 : x1 - 1;
 
             if (isSelected) {
-                guiGraphics.fill(x0 + 1, rowY, x1 - 1, rowY + DROPDOWN_ROW_H, 0x603B6EA5);
+                guiGraphics.fill(x0 + 1, rowTop, rowFillRight, rowBottom, 0x603B6EA5);
             } else if (isHovered) {
-                guiGraphics.fill(x0 + 1, rowY, x1 - 1, rowY + DROPDOWN_ROW_H, 0x35FFFFFF);
+                guiGraphics.fill(x0 + 1, rowTop, rowFillRight, rowBottom, 0x35FFFFFF);
             }
 
-            // 表示テキスト: 翻訳済みなら訳語、未翻訳なら英語原文
-            String label = !entry.draftText.isBlank() ? entry.draftText : entry.baseEnglish;
-            int textMaxW = Math.max(24, (rightBarX0 - 4) - (x0 + 4));
-            guiGraphics.drawString(
-                    font,
-                    truncate(font, label, textMaxW),
-                    x0 + 4,
-                    rowY + 3,
-                    isSelected ? 0xFFFFFF : 0xD8DCE8,
-                    false
-            );
+            int lineY = rowTop + 3;
+            for (FormattedCharSequence line : entry.dropdownWrappedLabel) {
+                guiGraphics.drawString(font, line, x0 + 4, lineY, isSelected ? 0xFFFFFF : 0xD8DCE8, false);
+                lineY += LINE_HEIGHT;
+            }
 
             // 右側の縦バー（|）：翻訳済みは緑、未翻訳はオレンジ
             int barColor = entry.isEffectivelyTranslated() ? COLOR_TRANSLATED_BAR : COLOR_UNTRANSLATED_BAR;
-            guiGraphics.fill(rightBarX0, rowY + 2, rightBarX1, rowY + DROPDOWN_ROW_H - 2, barColor);
-        }
+            guiGraphics.fill(rightBarX0, rowTop + 2, rightBarX1, rowBottom - 2, barColor);
 
-        if (hasScrollbar) {
-            int trackY = y0 + 2;
-            int trackH = h - 4;
-            guiGraphics.fill(x1 - 3, trackY, x1 - 1, trackY + trackH, 0x35FFFFFF);
-            int thumbH = Math.max(10, trackH * visibleRows / this.subEntries.size());
-            int maxScroll = this.subEntries.size() - visibleRows;
-            int thumbY = trackY + (maxScroll > 0 ? (trackH - thumbH) * this.dropdownScrollOffset / maxScroll : 0);
-            guiGraphics.fill(x1 - 3, thumbY, x1 - 1, thumbY + thumbH, 0xCC7CC4FF);
+            if (i < this.subEntries.size() - 1) {
+                guiGraphics.fill(x0 + 2, rowBottom - 1, rowFillRight - 1, rowBottom, 0x20A0A8C0);
+            }
         }
+        guiGraphics.disableScissor();
 
-        guiGraphics.pose().popPose();
+        // クリック＆ドラッグ操作可能なスクロールバー
+        if (scrollable) {
+            int sx0 = getScrollbarX0();
+            int sx1 = sx0 + DROPDOWN_SCROLLBAR_W;
+            int trackY = getScrollbarTrackY0();
+            int trackH = getScrollbarTrackH();
+            int thumbY = getScrollbarThumbY();
+            int thumbH = getScrollbarThumbH();
+
+            guiGraphics.fill(sx0, trackY, sx1, trackY + trackH, 0x452A3048);
+            boolean sbHover = this.draggingScrollbar || isInDropdownScrollbar(mouseX, mouseY);
+            int thumbColor = this.draggingScrollbar ? 0xFFA5D8FF : (sbHover ? 0xEE7CC4FF : 0xBB6EA8DF);
+            guiGraphics.fill(sx0 + 1, thumbY, sx1 - 1, thumbY + thumbH, thumbColor);
+        }
     }
 
     private void renderLoadingBar(GuiGraphics guiGraphics, int x, int y, int width) {
@@ -1086,7 +1278,7 @@ public final class InlineTranslationOverlay {
 
         if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
             if (this.dropdownOpen) {
-                this.dropdownOpen = false;
+                toggleDropdown(false);
             } else {
                 close();
             }
@@ -1142,30 +1334,12 @@ public final class InlineTranslationOverlay {
         double mouseY = event.getMouseY();
         int button = event.getButton();
 
-        // 0. ドロップダウン展開中はリストクリックを最優先処理
-        if (this.dropdownOpen) {
-            int clickedIdx = hitTestDropdownList(mouseX, mouseY);
-            if (clickedIdx >= 0) {
-                selectSubEntry(clickedIdx);
-                event.setCanceled(true);
-                return;
-            }
-            if (isInDropdownHeader(mouseX, mouseY)) {
-                this.dropdownOpen = false;
-                event.setCanceled(true);
-                return;
-            }
-            // リスト外クリックでドロップダウンだけ閉じる
-            this.dropdownOpen = false;
-            event.setCanceled(true);
-            return;
-        }
-
         // 1. 外周エッジ上ならリサイズ開始
         int edges = detectResizeEdges(mouseX, mouseY);
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && edges != 0) {
             this.resizeEdges = edges;
             this.draggingMove = false;
+            this.draggingScrollbar = false;
             this.dragStartMouseX = mouseX;
             this.dragStartMouseY = mouseY;
             this.dragStartX = this.panelX;
@@ -1185,7 +1359,29 @@ public final class InlineTranslationOverlay {
             return;
         }
 
-        // 2. ボタン類のクリック
+        // 2. ドロップダウン展開中のスクロールバー・項目クリック処理
+        if (this.dropdownOpen && button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            if (isInDropdownScrollbar(mouseX, mouseY)) {
+                int thumbY = getScrollbarThumbY();
+                int thumbH = getScrollbarThumbH();
+                if (mouseY < thumbY || mouseY > thumbY + thumbH) {
+                    jumpScrollbarTo(mouseY);
+                }
+                this.draggingScrollbar = true;
+                this.dragStartMouseY = mouseY;
+                this.dragStartScroll = this.dropdownScrollOffset;
+                event.setCanceled(true);
+                return;
+            }
+            int clickedIdx = hitTestDropdownList(mouseX, mouseY);
+            if (clickedIdx >= 0) {
+                selectSubEntry(clickedIdx);
+                event.setCanceled(true);
+                return;
+            }
+        }
+
+        // 3. ボタン類のクリック
         if (this.settingsButton != null && this.settingsButton.mouseClicked(mouseX, mouseY, button)) {
             event.setCanceled(true);
             return;
@@ -1214,10 +1410,10 @@ public final class InlineTranslationOverlay {
             return;
         }
 
-        // 3. サブ項目のドロップダウン・入力欄・ボタン
+        // 4. サブ項目のドロップダウン開閉・入力欄・ボタン
         if (hasSubEntries()) {
             if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && isInDropdownHeader(mouseX, mouseY)) {
-                this.dropdownOpen = true;
+                toggleDropdown(!this.dropdownOpen);
                 event.setCanceled(true);
                 return;
             }
@@ -1238,10 +1434,11 @@ public final class InlineTranslationOverlay {
             }
         }
 
-        // 4. パネル内空き領域（ヘッダー等）の左ドラッグで移動開始
+        // 5. パネル内空き領域の左ドラッグで移動開始
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             this.draggingMove = true;
             this.resizeEdges = 0;
+            this.draggingScrollbar = false;
             this.dragStartMouseX = mouseX;
             this.dragStartMouseY = mouseY;
             this.dragStartX = this.panelX;
@@ -1259,6 +1456,15 @@ public final class InlineTranslationOverlay {
         double mouseX = event.getMouseX();
         double mouseY = event.getMouseY();
 
+        if (this.draggingScrollbar && isDropdownScrollable()) {
+            int usable = Math.max(1, getScrollbarTrackH() - getScrollbarThumbH());
+            double dy = mouseY - this.dragStartMouseY;
+            int deltaScroll = (int) Math.round(dy * getDropdownMaxScroll() / usable);
+            this.dropdownScrollOffset = Math.max(0, Math.min(this.dragStartScroll + deltaScroll, getDropdownMaxScroll()));
+            event.setCanceled(true);
+            return;
+        }
+
         if (this.draggingMove) {
             int dx = (int) Math.round(mouseX - this.dragStartMouseX);
             int dy = (int) Math.round(mouseY - this.dragStartMouseY);
@@ -1274,9 +1480,10 @@ public final class InlineTranslationOverlay {
             int dx = (int) Math.round(mouseX - this.dragStartMouseX);
             int dy = (int) Math.round(mouseY - this.dragStartMouseY);
 
-            int minH = computeMinPanelHeight(font, getStatusLineCount());
             int maxW = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, hostScreen.width - 12));
-            int maxH = Math.max(minH, Math.min(MAX_HEIGHT, hostScreen.height - 12));
+            int maxH = hostScreen.height - 12;
+            int minH = computeBaseHeightWithoutDropdown(font, getStatusLineCount())
+                    + (this.dropdownOpen ? 40 : 0);
 
             int newX = this.dragStartX;
             int newY = this.dragStartY;
@@ -1330,9 +1537,10 @@ public final class InlineTranslationOverlay {
         if (!active || event.getScreen() != hostScreen) {
             return;
         }
-        if (this.draggingMove || this.resizeEdges != 0) {
+        if (this.draggingMove || this.resizeEdges != 0 || this.draggingScrollbar) {
             this.draggingMove = false;
             this.resizeEdges = 0;
+            this.draggingScrollbar = false;
             event.setCanceled(true);
             return;
         }
@@ -1348,13 +1556,13 @@ public final class InlineTranslationOverlay {
         if (!active || event.getScreen() != hostScreen) {
             return;
         }
-        if (this.dropdownOpen && this.subEntries.size() > MAX_DROPDOWN_ROWS) {
+        if (isDropdownScrollable()) {
             double deltaY = event.getScrollDeltaY();
-            int maxScroll = this.subEntries.size() - getVisibleDropdownRows();
+            int step = 16;
             if (deltaY > 0) {
-                this.dropdownScrollOffset = Math.max(0, this.dropdownScrollOffset - 1);
+                this.dropdownScrollOffset = Math.max(0, this.dropdownScrollOffset - step);
             } else if (deltaY < 0) {
-                this.dropdownScrollOffset = Math.min(maxScroll, this.dropdownScrollOffset + 1);
+                this.dropdownScrollOffset = Math.min(getDropdownMaxScroll(), this.dropdownScrollOffset + step);
             }
             event.setCanceled(true);
         }
