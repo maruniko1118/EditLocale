@@ -16,7 +16,7 @@
   "screen.editlocale.status.unregistered": "Unregistered key: ready for translation.",
   "screen.editlocale.status.empty_error": "Translation cannot be empty.",
   "screen.editlocale.status.translating": "Translating...",
-  "screen.editlocale.status.api_done": "Translation received. Press Enter or Save to apply.",
+  "screen.editlocale.status.api_done": "Translated\nPress Enter or Save to apply",
   "screen.editlocale.status.api_error": "API error: %s",
   "screen.editlocale.config.title": "EditLocale Settings",
   "screen.editlocale.config.override_count": "%s: %s edited",

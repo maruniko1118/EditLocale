@@ -16,7 +16,7 @@
   "screen.editlocale.status.unregistered": "未登録キーです。翻訳を入力してください。",
   "screen.editlocale.status.empty_error": "訳語が空欄のまま保存できません。",
   "screen.editlocale.status.translating": "翻訳中...",
-  "screen.editlocale.status.api_done": "翻訳を取得しました。確認してEnterまたは保存で反映されます。",
+  "screen.editlocale.status.api_done": "翻訳しました\nEnterまたは保存で反映",
   "screen.editlocale.status.api_error": "APIエラー: %s",
   "screen.editlocale.config.title": "EditLocale 設定",
   "screen.editlocale.config.override_count": "%s: %s件 編集済み",
