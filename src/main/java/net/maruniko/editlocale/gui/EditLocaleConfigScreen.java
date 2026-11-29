@@ -18,8 +18,8 @@ import net.minecraft.util.FormattedCharSequence;
 import java.util.function.Consumer;
 
 public class EditLocaleConfigScreen extends Screen {
-    private static final int PANEL_WIDTH = 380;
-    private static final int PANEL_HEIGHT = 232;
+    private static final int PANEL_WIDTH = 390;
+    private static final int PANEL_HEIGHT = 274;
     private static final int LABEL_WIDTH = 104;
 
     private final Screen parentScreen;
@@ -34,6 +34,11 @@ public class EditLocaleConfigScreen extends Screen {
     private String openAiApiKey;
     private String openAiModel;
     private String openAiSystemPrompt;
+
+    private String batchRpmText;
+    private String batchTpmText;
+    private String batchRpdText;
+    private String batchMaxItemsText;
 
     private boolean showApiKey = false;
     private String statusMessage = "";
@@ -59,6 +64,10 @@ public class EditLocaleConfigScreen extends Screen {
         this.openAiApiKey = EditLocaleConfig.OPENAI_API_KEY.get();
         this.openAiModel = EditLocaleConfig.OPENAI_MODEL.get();
         this.openAiSystemPrompt = EditLocaleConfig.OPENAI_SYSTEM_PROMPT.get();
+        this.batchRpmText = String.valueOf(EditLocaleConfig.BATCH_RPM.get());
+        this.batchTpmText = String.valueOf(EditLocaleConfig.BATCH_TPM.get());
+        this.batchRpdText = String.valueOf(EditLocaleConfig.BATCH_RPD.get());
+        this.batchMaxItemsText = String.valueOf(EditLocaleConfig.BATCH_MAX_ITEMS.get());
     }
 
     @Override
@@ -71,7 +80,7 @@ public class EditLocaleConfigScreen extends Screen {
         int fieldW = PANEL_WIDTH - 28 - LABEL_WIDTH;
 
         // 1. 翻訳エンジン切替 (左) + 対象言語 (右)
-        int generalY = panelTop + 28;
+        int generalY = panelTop + 26;
         this.addRenderableWidget(CycleButton.<TranslationEngineType>builder(this::engineLabel)
                 .withValues(TranslationEngineType.values())
                 .withInitialValue(this.selectedEngine)
@@ -90,8 +99,8 @@ public class EditLocaleConfigScreen extends Screen {
         this.addRenderableWidget(langBox);
 
         // 2. 選択中エンジン別の設定フィールド
-        int rowY = panelTop + 58;
-        int rowStep = 23;
+        int rowY = panelTop + 54;
+        int rowStep = 22;
 
         switch (this.selectedEngine) {
             case MYMEMORY -> addTextRow(fieldX, rowY, fieldW, 128, this.myMemoryEmail, v -> this.myMemoryEmail = v);
@@ -108,8 +117,41 @@ public class EditLocaleConfigScreen extends Screen {
             }
         }
 
-        // 3. リソースパック入出力ボタン行
-        int packY = panelTop + 158;
+        // 3. 一括翻訳レート制限設定 (RPM / TPM / RPD / バッチ件数 + プリセット)
+        int rateY = panelTop + 150;
+        int numW = 54;
+        int numGap = 6;
+        addNumericRow(contentX + 28, rateY, numW, this.batchRpmText, v -> this.batchRpmText = v);
+        addNumericRow(contentX + 28 + numW + numGap + 28, rateY, numW + 8, this.batchTpmText, v -> this.batchTpmText = v);
+        addNumericRow(contentX + 28 + (numW + numGap + 28) * 2 + 8, rateY, numW + 8, this.batchRpdText, v -> this.batchRpdText = v);
+        addNumericRow(panelLeft + PANEL_WIDTH - 14 - 38, rateY, 38, this.batchMaxItemsText, v -> this.batchMaxItemsText = v);
+
+        int presetY = rateY + 22;
+        int presetW = 114;
+        this.addRenderableWidget(Button.builder(
+                Component.translatable("screen.editlocale.config.preset_gemma_free"),
+                btn -> {
+                    this.batchRpmText = "30";
+                    this.batchTpmText = "16000";
+                    this.batchRpdText = "14400";
+                    this.batchMaxItemsText = "25";
+                    rebuildWidgets();
+                }
+        ).bounds(contentX, presetY, presetW, 16).build());
+
+        this.addRenderableWidget(Button.builder(
+                Component.translatable("screen.editlocale.config.preset_paid"),
+                btn -> {
+                    this.batchRpmText = "60";
+                    this.batchTpmText = "250000";
+                    this.batchRpdText = "10000";
+                    this.batchMaxItemsText = "40";
+                    rebuildWidgets();
+                }
+        ).bounds(contentX + presetW + 6, presetY, 84, 16).build());
+
+        // 4. リソースパック入出力ボタン行
+        int packY = panelTop + 198;
         int gap = 6;
         int packBtnW = (PANEL_WIDTH - 28 - gap * 2) / 3;
 
@@ -135,7 +177,7 @@ public class EditLocaleConfigScreen extends Screen {
                 btn -> Util.getPlatform().openPath(Minecraft.getInstance().getResourcePackDirectory())
         ).bounds(contentX + (packBtnW + gap) * 2, packY, packBtnW, 20).build());
 
-        // 4. 下部ボタン: 保存して閉じる / キャンセル
+        // 5. 下部ボタン: 保存して閉じる / キャンセル
         int bottomY = panelTop + PANEL_HEIGHT - 28;
         int actionW = (PANEL_WIDTH - 28 - gap) / 2;
 
@@ -154,6 +196,15 @@ public class EditLocaleConfigScreen extends Screen {
         EditBox box = new EditBox(this.font, x, y, width, 18, Component.empty());
         box.setMaxLength(maxLen);
         box.setValue(initialValue);
+        box.setResponder(onChange);
+        this.addRenderableWidget(box);
+    }
+
+    private void addNumericRow(int x, int y, int width, String initialValue, Consumer<String> onChange) {
+        EditBox box = new EditBox(this.font, x, y, width, 16, Component.empty());
+        box.setMaxLength(8);
+        box.setValue(initialValue);
+        box.setFilter(s -> s.isEmpty() || s.chars().allMatch(Character::isDigit));
         box.setResponder(onChange);
         this.addRenderableWidget(box);
     }
@@ -203,6 +254,15 @@ public class EditLocaleConfigScreen extends Screen {
         }
     }
 
+    private int parseIntClamped(String text, int fallback, int min, int max) {
+        try {
+            int val = Integer.parseInt(text.trim());
+            return Math.max(min, Math.min(val, max));
+        } catch (Exception ignored) {
+            return fallback;
+        }
+    }
+
     private void saveAndClose() {
         EditLocaleConfig.TRANSLATION_ENGINE.set(this.selectedEngine);
         EditLocaleConfig.TARGET_LANGUAGE.set(this.targetLanguage.trim().isEmpty() ? "auto" : this.targetLanguage.trim());
@@ -214,6 +274,12 @@ public class EditLocaleConfigScreen extends Screen {
         EditLocaleConfig.OPENAI_API_KEY.set(this.openAiApiKey.trim());
         EditLocaleConfig.OPENAI_MODEL.set(this.openAiModel.trim());
         EditLocaleConfig.OPENAI_SYSTEM_PROMPT.set(this.openAiSystemPrompt.trim());
+
+        EditLocaleConfig.BATCH_RPM.set(parseIntClamped(this.batchRpmText, 30, 1, 10000));
+        EditLocaleConfig.BATCH_TPM.set(parseIntClamped(this.batchTpmText, 16000, 1000, 10000000));
+        EditLocaleConfig.BATCH_RPD.set(parseIntClamped(this.batchRpdText, 14400, 1, 1000000));
+        EditLocaleConfig.BATCH_MAX_ITEMS.set(parseIntClamped(this.batchMaxItemsText, 25, 1, 100));
+
         EditLocaleConfig.SPEC.save();
         onClose();
     }
@@ -262,19 +328,19 @@ public class EditLocaleConfigScreen extends Screen {
         guiGraphics.drawString(
                 this.font,
                 Component.translatable("screen.editlocale.config.target_lang"),
-                panelLeft + PANEL_WIDTH - 134, panelTop + 34,
+                panelLeft + PANEL_WIDTH - 134, panelTop + 32,
                 0xCCCCCC, false
         );
 
         // エンジン固有フィールドのラベル
-        int rowY = panelTop + 63;
-        int rowStep = 23;
+        int rowY = panelTop + 59;
+        int rowStep = 22;
         switch (this.selectedEngine) {
             case MYMEMORY -> {
                 guiGraphics.drawString(this.font, Component.translatable("screen.editlocale.config.mymemory_email"),
                         contentX, rowY, 0xCCCCCC, false);
                 guiGraphics.drawString(this.font, Component.translatable("screen.editlocale.config.mymemory_hint"),
-                        contentX, rowY + 26, 0x9090A5, false);
+                        contentX, rowY + 24, 0x9090A5, false);
             }
             case GEMINI -> {
                 guiGraphics.drawString(this.font, Component.translatable("screen.editlocale.config.api_key"),
@@ -296,15 +362,26 @@ public class EditLocaleConfigScreen extends Screen {
             }
         }
 
+        // レート制限セクション
+        int rateY = panelTop + 150;
+        guiGraphics.fill(panelLeft + 10, rateY - 8, panelLeft + PANEL_WIDTH - 10, rateY - 7, 0xFF3A3A4A);
+        int numW = 54;
+        int numGap = 6;
+        guiGraphics.drawString(this.font, "RPM:", contentX, rateY + 4, 0xA8C7FA, false);
+        guiGraphics.drawString(this.font, "TPM:", contentX + 28 + numW + numGap, rateY + 4, 0xA8C7FA, false);
+        guiGraphics.drawString(this.font, "RPD:", contentX + 28 + (numW + numGap + 28) * 2 - 20, rateY + 4, 0xA8C7FA, false);
+        guiGraphics.drawString(this.font, Component.translatable("screen.editlocale.config.batch_items_short"),
+                panelLeft + PANEL_WIDTH - 14 - 38 - 30, rateY + 4, 0xA8C7FA, false);
+
         // リソースパック区切り線
-        guiGraphics.fill(panelLeft + 10, panelTop + 150, panelLeft + PANEL_WIDTH - 10, panelTop + 151, 0xFF3A3A4A);
+        guiGraphics.fill(panelLeft + 10, panelTop + 192, panelLeft + PANEL_WIDTH - 10, panelTop + 193, 0xFF3A3A4A);
 
         // ステータス表示
         if (!statusMessage.isEmpty()) {
             guiGraphics.drawString(
                     this.font,
                     truncate(statusMessage, PANEL_WIDTH - 28),
-                    contentX, panelTop + 184,
+                    contentX, panelTop + 224,
                     statusColor, false
             );
         }

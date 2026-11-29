@@ -5,6 +5,8 @@ import net.maruniko.editlocale.config.EditLocaleConfig;
 import net.maruniko.editlocale.core.LanguageSnapshotManager;
 import net.maruniko.editlocale.gui.EditLocaleConfigScreen;
 import net.maruniko.editlocale.gui.InlineTranslationOverlay;
+import net.maruniko.editlocale.gui.LanguageScreenHook;
+import net.maruniko.editlocale.input.EditLocaleCommands;
 import net.maruniko.editlocale.input.EditLocaleKeyMappings;
 import net.maruniko.editlocale.input.HoverTranslateHandler;
 import net.maruniko.editlocale.input.TooltipKeyTracker;
@@ -32,6 +34,10 @@ public class EditLocale {
         );
         modEventBus.addListener(this::onRegisterClientReloadListeners);
         modEventBus.addListener(EditLocaleKeyMappings::onRegisterKeyMappings);
+
+        // 言語設定画面へのMOD翻訳エディタ導線 & クライアントコマンド
+        NeoForge.EVENT_BUS.addListener(LanguageScreenHook::onScreenInitPost);
+        NeoForge.EVENT_BUS.addListener(EditLocaleCommands::onRegisterClientCommands);
 
         // ツールチップ描画時の翻訳キー捕捉（JEI・EMI・MOD GUI全般対応）
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, TooltipKeyTracker::onGatherTooltipComponents);
