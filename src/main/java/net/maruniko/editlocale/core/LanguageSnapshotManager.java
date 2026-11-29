@@ -17,12 +17,20 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
 public final class LanguageSnapshotManager implements ResourceManagerReloadListener {
     public static final LanguageSnapshotManager INSTANCE = new LanguageSnapshotManager();
+
+    private static final Set<String> EXCLUDED_MOD_NAMESPACES = Set.of(
+            "minecraft",
+            "c",
+            "neoforge",
+            "realms"
+    );
 
     private volatile Map<String, String> englishMap = Map.of();
     private volatile Map<String, String> nativeTargetMap = Map.of();
@@ -125,12 +133,13 @@ public final class LanguageSnapshotManager implements ResourceManagerReloadListe
     }
 
     /**
-     * バニラ (minecraft) を除いた、en_us.json を持つ全 MOD namespace の一覧を返す。
+     * バニラ・ローダー・共通名前空間 (minecraft, c, neoforge, realms) を除いた、
+     * en_us.json を持つ全 MOD namespace の一覧を返す。
      */
     public List<String> getModNamespaces() {
         List<String> list = new ArrayList<>();
         for (String ns : namespaceToKeysMap.keySet()) {
-            if (!"minecraft".equals(ns)) {
+            if (!EXCLUDED_MOD_NAMESPACES.contains(ns.toLowerCase(Locale.ROOT))) {
                 list.add(ns);
             }
         }
