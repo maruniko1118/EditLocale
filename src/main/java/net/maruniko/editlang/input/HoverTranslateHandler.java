@@ -1,6 +1,10 @@
 package net.maruniko.editlang.input;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import net.maruniko.editlang.EditLang;
+import net.maruniko.editlang.api.TranslationService;
+import net.maruniko.editlang.core.TranslationOverlayStore;
+import net.maruniko.editlang.core.TranslationStatusResolver;
 import net.maruniko.editlang.gui.TranslationEditScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
@@ -13,9 +17,13 @@ import net.neoforged.neoforge.client.event.ScreenEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class HoverTranslateHandler {
     private static final List<HoveredItemResolver> RESOLVERS = new ArrayList<>();
+    private static final Set<String> IN_FLIGHT_KEYS = ConcurrentHashMap.newKeySet();
 
     static {
         // バニラ・MODのコンテナ画面上のスロットからホバー中アイテムを取得
@@ -59,7 +67,67 @@ public final class HoverTranslateHandler {
         }
 
         event.setCanceled(true);
-        Minecraft.getInstance().setScreen(new TranslationEditScreen(screen, hoveredItem.get().copy()));
+        Minecraft mc = Minecraft.getInstance();
+        ItemStack targetStack = hoveredItem.get().copy();
+        String translationKey = targetStack.getDescriptionId();
+
+        // 登録済みキーは編集ポップアップを開く
+        if (TranslationStatusResolver.isRegistered(translationKey)) {
+            mc.setScreen(new TranslationEditScreen(screen, targetStack));
+            return;
+        }
+
+        // 未登録キーはポップアップを開かず裏でそのままAPI翻訳し、エラー時のみポップアップを開く
+        translateUnregisteredInBackground(mc, screen, targetStack, translationKey);
+    }
+
+    private static void translateUnregisteredInBackground(
+            Minecraft mc,
+            Screen sourceScreen,
+            ItemStack targetStack,
+            String translationKey
+    ) {
+        if (!IN_FLIGHT_KEYS.add(translationKey)) {
+            return;
+        }
+
+        String baseEnglish = TranslationStatusResolver.getBaseEnglish(translationKey);
+        EditLang.LOGGER.info("Auto-translating unregistered key '{}' ('{}') in background...", translationKey, baseEnglish);
+
+        TranslationService.INSTANCE.translate(translationKey, baseEnglish)
+                .whenComplete((translated, throwable) -> mc.execute(() -> {
+                    IN_FLIGHT_KEYS.remove(translationKey);
+
+                    if (throwable != null) {
+                        Throwable cause = throwable instanceof CompletionException && throwable.getCause() != null
+                                ? throwable.getCause()
+                                : throwable;
+                        String errorMessage = cause.getMessage() != null && !cause.getMessage().isBlank()
+                                ? cause.getMessage()
+                                : cause.getClass().getSimpleName();
+                        EditLang.LOGGER.warn("Background translation failed for '{}': {}", translationKey, errorMessage);
+                        openErrorPopup(mc, sourceScreen, targetStack, errorMessage);
+                        return;
+                    }
+
+                    String trimmed = translated != null ? translated.trim() : "";
+                    if (trimmed.isEmpty()) {
+                        EditLang.LOGGER.warn("Background translation returned empty text for '{}'.", translationKey);
+                        openErrorPopup(mc, sourceScreen, targetStack, "Empty translation response.");
+                        return;
+                    }
+
+                    TranslationOverlayStore.INSTANCE.put(translationKey, trimmed);
+                    EditLang.LOGGER.info("Applied background translation for '{}': '{}'", translationKey, trimmed);
+                }));
+    }
+
+    private static void openErrorPopup(Minecraft mc, Screen sourceScreen, ItemStack targetStack, String errorMessage) {
+        if (mc.screen instanceof TranslationEditScreen) {
+            return;
+        }
+        Screen parent = mc.screen != null ? mc.screen : sourceScreen;
+        mc.setScreen(new TranslationEditScreen(parent, targetStack, errorMessage));
     }
 
     private static Optional<ItemStack> findHoveredItem(Screen screen) {

@@ -48,6 +48,10 @@ public class TranslationEditScreen extends Screen {
     private int statusColor = 0xAAAAAA;
 
     public TranslationEditScreen(Screen parentScreen, ItemStack targetStack) {
+        this(parentScreen, targetStack, null);
+    }
+
+    public TranslationEditScreen(Screen parentScreen, ItemStack targetStack, @Nullable String initialErrorMessage) {
         super(Component.translatable("screen.editlang.edit.title"));
         this.parentScreen = parentScreen;
         this.targetStack = targetStack;
@@ -57,6 +61,14 @@ public class TranslationEditScreen extends Screen {
         this.currentTranslation = TranslationStatusResolver.getCurrentTranslation(translationKey);
         this.draftValue = currentTranslation != null ? currentTranslation : "";
         this.openedAtMillis = Util.getMillis();
+
+        if (initialErrorMessage != null && !initialErrorMessage.isBlank()) {
+            this.autoTranslateAttempted = true;
+            setStatus(
+                    Component.translatable("screen.editlang.status.api_error", initialErrorMessage).getString(),
+                    0xFF6666
+            );
+        }
     }
 
     @Override
@@ -116,7 +128,7 @@ public class TranslationEditScreen extends Screen {
 
         updateButtonStates();
 
-        // キー未登録のときは初回表示時に自動でAPI翻訳を実行
+        // キー未登録かつ初期エラー未設定のときは初回表示時に自動でAPI翻訳を実行
         if (!initiallyRegistered && !autoTranslateAttempted) {
             this.autoTranslateAttempted = true;
             triggerApiTranslation();
