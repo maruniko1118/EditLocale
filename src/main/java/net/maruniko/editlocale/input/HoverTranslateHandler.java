@@ -15,10 +15,11 @@ import java.util.List;
 import java.util.Optional;
 
 public final class HoverTranslateHandler {
+    private static final long TOOLTIP_FRESHNESS_MS = 250L;
     private static final List<HoveredItemResolver> RESOLVERS = new ArrayList<>();
 
     static {
-        // バニラ・MODのコンテナ画面上のスロットからホバー中アイテムを取得
+        // バニラ・MODのコンテナ画面上のスロットからホバー中アイテムを取得（ツールチップ未捕捉時のフォールバック）
         RESOLVERS.add(screen -> {
             if (screen instanceof AbstractContainerScreen<?> containerScreen) {
                 Slot hoveredSlot = containerScreen.getSlotUnderMouse();
@@ -44,7 +45,7 @@ public final class HoverTranslateHandler {
 
         Screen screen = event.getScreen();
 
-        // クリエイティブ検索欄など、テキストボックス入力中はホットキーを奪わない
+        // クリエイティブ検索欄・JEI検索欄など、テキストボックス入力中はホットキーを奪わない
         if (screen.getFocused() instanceof EditBox editBox && editBox.canConsumeInput()) {
             return;
         }
@@ -54,15 +55,39 @@ public final class HoverTranslateHandler {
             return;
         }
 
+        Minecraft mc = Minecraft.getInstance();
+        int[] anchor = computeAnchor(mc);
+
+        // 1. 直近フレームで描画されたツールチップ（JEI・EMI・バニラ・MOD GUI全般）を最優先で使用
+        Optional<TooltipKeyTracker.TooltipSnapshot> tooltipSnapshot =
+                TooltipKeyTracker.INSTANCE.getRecentSnapshot(TOOLTIP_FRESHNESS_MS);
+        if (tooltipSnapshot.isPresent()) {
+            TooltipKeyTracker.TooltipSnapshot snap = tooltipSnapshot.get();
+            event.setCanceled(true);
+            InlineTranslationOverlay.INSTANCE.open(
+                    screen,
+                    snap.itemStack(),
+                    snap.translationKeys(),
+                    anchor[0],
+                    anchor[1]
+            );
+            return;
+        }
+
+        // 2. フォールバック: スロット上のホバーアイテムから直接キー一覧を抽出
         Optional<ItemStack> hoveredItem = findHoveredItem(screen);
         if (hoveredItem.isEmpty()) {
             return;
         }
 
+        ItemStack stackCopy = hoveredItem.get().copy();
+        List<String> keys = TooltipKeyTracker.extractKeysFromItemStack(mc, stackCopy);
+        if (keys.isEmpty()) {
+            return;
+        }
+
         event.setCanceled(true);
-        Minecraft mc = Minecraft.getInstance();
-        int[] anchor = computeAnchor(mc);
-        InlineTranslationOverlay.INSTANCE.open(screen, hoveredItem.get().copy(), anchor[0], anchor[1]);
+        InlineTranslationOverlay.INSTANCE.open(screen, stackCopy, keys, anchor[0], anchor[1]);
     }
 
     private static int[] computeAnchor(Minecraft mc) {

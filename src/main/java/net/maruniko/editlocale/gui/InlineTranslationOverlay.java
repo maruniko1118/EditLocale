@@ -25,7 +25,7 @@ import java.util.concurrent.CompletionException;
 
 /**
  * インベントリ等の画面を開いたまま、アイテム横にツールチップ風の編集オーバーレイを重ねて表示するコントローラ。
- * ドラッグによる移動および外周エッジのドラッグによるリサイズに対応。
+ * ドラッグによる移動・外周エッジのドラッグによるリサイズ・ツールチップ内複数キーの選択に対応。
  */
 public final class InlineTranslationOverlay {
     public static final InlineTranslationOverlay INSTANCE = new InlineTranslationOverlay();
@@ -48,6 +48,9 @@ public final class InlineTranslationOverlay {
     private boolean active = false;
     private Screen hostScreen;
     private ItemStack targetStack = ItemStack.EMPTY;
+    private List<String> availableKeys = List.of();
+    private int selectedKeyIndex = 0;
+
     private String translationKey = "";
     private String baseEnglish = "";
     @Nullable
@@ -76,6 +79,8 @@ public final class InlineTranslationOverlay {
     private Button resetButton;
     private Button closeButton;
     private Button settingsButton;
+    private Button prevKeyButton;
+    private Button nextKeyButton;
     private final List<Button> buttons = new ArrayList<>();
 
     private boolean ignoreInitialChar = true;
@@ -91,15 +96,25 @@ public final class InlineTranslationOverlay {
     }
 
     public void open(Screen screen, ItemStack stack, int anchorX, int anchorY) {
+        List<String> keys = (stack != null && !stack.isEmpty())
+                ? List.of(stack.getDescriptionId())
+                : List.of();
+        open(screen, stack, keys, anchorX, anchorY);
+    }
+
+    public void open(Screen screen, ItemStack stack, List<String> translationKeys, int anchorX, int anchorY) {
+        if (translationKeys == null || translationKeys.isEmpty()) {
+            return;
+        }
+
         Minecraft mc = Minecraft.getInstance();
         Font font = mc.font;
 
         this.hostScreen = screen;
-        this.targetStack = stack.copy();
-        this.translationKey = this.targetStack.getDescriptionId();
-        this.baseEnglish = TranslationStatusResolver.getBaseEnglish(translationKey);
-        boolean registered = TranslationStatusResolver.isRegistered(translationKey);
-        this.currentTranslation = TranslationStatusResolver.getCurrentTranslation(translationKey);
+        this.targetStack = (stack != null && !stack.isEmpty()) ? stack.copy() : ItemStack.EMPTY;
+        this.availableKeys = List.copyOf(translationKeys);
+        this.selectedKeyIndex = 0;
+
         this.openedAtMillis = Util.getMillis();
         this.ignoreInitialChar = true;
         this.translating = false;
@@ -107,6 +122,9 @@ public final class InlineTranslationOverlay {
         this.resizeEdges = 0;
         this.statusMessage = "";
         this.translationInput = null;
+
+        loadCurrentKeyMetadata();
+        boolean registered = TranslationStatusResolver.isRegistered(this.translationKey);
 
         int maxAllowedW = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, screen.width - 12));
         this.panelWidth = Math.max(MIN_WIDTH, Math.min(this.panelWidth, maxAllowedW));
@@ -130,7 +148,7 @@ public final class InlineTranslationOverlay {
         createWidgets(font);
         this.active = true;
 
-        // 未登録キーの場合はオーバーレイを開いた直後に自動でAPI翻訳を開始する
+        // 初回オープン時に先頭キーが未登録の場合は自動でAPI翻訳を開始する
         if (!registered) {
             triggerApiTranslation();
         }
@@ -143,9 +161,39 @@ public final class InlineTranslationOverlay {
         this.resizeEdges = 0;
         this.hostScreen = null;
         this.targetStack = ItemStack.EMPTY;
+        this.availableKeys = List.of();
+        this.selectedKeyIndex = 0;
         this.translationInput = null;
         this.buttons.clear();
         this.statusMessage = "";
+    }
+
+    private void loadCurrentKeyMetadata() {
+        this.translationKey = this.availableKeys.get(this.selectedKeyIndex);
+        this.baseEnglish = TranslationStatusResolver.getBaseEnglish(this.translationKey);
+        this.currentTranslation = TranslationStatusResolver.getCurrentTranslation(this.translationKey);
+    }
+
+    private boolean hasMultipleKeys() {
+        return this.availableKeys.size() > 1;
+    }
+
+    private void switchKey(int delta) {
+        if (!hasMultipleKeys()) {
+            return;
+        }
+        int size = this.availableKeys.size();
+        this.selectedKeyIndex = (this.selectedKeyIndex + delta % size + size) % size;
+        this.translating = false;
+        this.statusMessage = "";
+        loadCurrentKeyMetadata();
+
+        if (this.translationInput != null) {
+            this.translationInput.setValue(this.currentTranslation != null ? this.currentTranslation : "");
+            this.translationInput.moveCursorToEnd(false);
+        }
+        updateButtonStates();
+        adjustHeightForStatus();
     }
 
     private void createWidgets(Font font) {
@@ -156,6 +204,20 @@ public final class InlineTranslationOverlay {
                 .tooltip(Tooltip.create(Component.translatable("screen.editlocale.edit.open_settings")))
                 .build();
         this.buttons.add(this.settingsButton);
+
+        if (hasMultipleKeys()) {
+            this.prevKeyButton = Button.builder(Component.literal("<"), btn -> switchKey(-1))
+                    .bounds(0, 0, 14, 12)
+                    .build();
+            this.nextKeyButton = Button.builder(Component.literal(">"), btn -> switchKey(1))
+                    .bounds(0, 0, 14, 12)
+                    .build();
+            this.buttons.add(this.prevKeyButton);
+            this.buttons.add(this.nextKeyButton);
+        } else {
+            this.prevKeyButton = null;
+            this.nextKeyButton = null;
+        }
 
         String initialText = this.currentTranslation != null ? this.currentTranslation : "";
         this.translationInput = new EditBox(
@@ -200,6 +262,17 @@ public final class InlineTranslationOverlay {
 
         if (this.settingsButton != null) {
             this.settingsButton.setPosition(this.panelX + this.panelWidth - PADDING - 16, this.panelY + PADDING);
+        }
+
+        if (hasMultipleKeys() && this.prevKeyButton != null && this.nextKeyButton != null) {
+            Font font = Minecraft.getInstance().font;
+            String counter = (this.selectedKeyIndex + 1) + "/" + this.availableKeys.size();
+            int counterW = Math.max(18, font.width(counter) + 4);
+            int rightEdge = this.panelX + this.panelWidth - PADDING;
+            int keyRowY = this.panelY + 25;
+
+            this.nextKeyButton.setPosition(rightEdge - 14, keyRowY);
+            this.prevKeyButton.setPosition(rightEdge - 14 - counterW - 14, keyRowY);
         }
 
         if (this.translationInput != null) {
@@ -410,6 +483,10 @@ public final class InlineTranslationOverlay {
         INSTANCE.handleMouseReleased(event);
     }
 
+    public static void onMouseScrolledPre(ScreenEvent.MouseScrolled.Pre event) {
+        INSTANCE.handleMouseScrolled(event);
+    }
+
     public static void onScreenClosing(ScreenEvent.Closing event) {
         if (INSTANCE.active && event.getScreen() == INSTANCE.hostScreen) {
             INSTANCE.close();
@@ -453,7 +530,6 @@ public final class InlineTranslationOverlay {
         guiGraphics.fillGradient(x0, y0, x0 + 1, y1, leftTopColor, leftBottomColor);
         guiGraphics.fillGradient(x1 - 1, y0, x1, y1, rightTopColor, rightBottomColor);
 
-        // リサイズ可能な境界にカーソルがあるとき、対象エッジを2pxに強調
         if ((hoverEdges & EDGE_TOP) != 0) {
             guiGraphics.fill(x0, y0, x1, y0 + 2, 0xCC7CC4FF);
         }
@@ -467,24 +543,28 @@ public final class InlineTranslationOverlay {
             guiGraphics.fill(x1 - 2, y0, x1, y1, 0xCC7CC4FF);
         }
 
-        // 右下コーナーに控えめなリサイズグリップを描画
+        // 右下コーナーのリサイズグリップ
         int gripColor = hoverEdges != 0 ? 0xFF7CC4FF : 0x808E92A4;
         guiGraphics.fill(x1 - 5, y1 - 2, x1 - 2, y1 - 1, gripColor);
         guiGraphics.fill(x1 - 2, y1 - 5, x1 - 1, y1 - 2, gripColor);
 
         int contentX = x0 + PADDING;
         int innerW = panelWidth - PADDING * 2;
-        int headerTextMaxW = Math.max(20, innerW - 20 - 20);
+        boolean hasItemIcon = !targetStack.isEmpty();
+        int textStartX = hasItemIcon ? contentX + 20 : contentX;
+        int headerTextMaxW = Math.max(20, innerW - (hasItemIcon ? 20 : 0) - 20);
 
-        // 1行目: アイテムアイコン + 現在の表示名
-        guiGraphics.renderItem(targetStack, contentX, y0 + PADDING);
+        // 1行目: アイテムアイコン（ある場合） + 現在の表示名
+        if (hasItemIcon) {
+            guiGraphics.renderItem(targetStack, contentX, y0 + PADDING);
+        }
         String titleDisplay = currentTranslation != null
                 ? currentTranslation
                 : Component.translatable("screen.editlocale.edit.unregistered_label").getString();
         guiGraphics.drawString(
                 font,
                 truncate(font, titleDisplay, headerTextMaxW),
-                contentX + 20,
+                textStartX,
                 y0 + PADDING + 1,
                 currentTranslation != null ? 0xFFFFFF : 0xFFAA88,
                 false
@@ -494,16 +574,33 @@ public final class InlineTranslationOverlay {
         guiGraphics.drawString(
                 font,
                 truncate(font, "en_us: " + baseEnglish, headerTextMaxW),
-                contentX + 20,
+                textStartX,
                 y0 + PADDING + 11,
                 0xA8C7FA,
                 false
         );
 
-        // 3行目: 原文キー
+        // 3行目: 原文キー（複数キー時は右側に < 1/N > セレクタを表示）
+        int keyMaxW = innerW;
+        if (hasMultipleKeys() && this.prevKeyButton != null && this.nextKeyButton != null) {
+            String counter = (this.selectedKeyIndex + 1) + "/" + this.availableKeys.size();
+            int counterW = Math.max(18, font.width(counter) + 4);
+            int selectorTotalW = 14 + counterW + 14 + 4;
+            keyMaxW = Math.max(30, innerW - selectorTotalW);
+
+            int counterCenterX = this.prevKeyButton.getX() + 14 + counterW / 2;
+            guiGraphics.drawString(
+                    font,
+                    counter,
+                    counterCenterX - font.width(counter) / 2,
+                    y0 + 27,
+                    0xCBD5E1,
+                    false
+            );
+        }
         guiGraphics.drawString(
                 font,
-                truncate(font, translationKey, innerW),
+                truncate(font, translationKey, keyMaxW),
                 contentX,
                 y0 + 28,
                 0x8E92A4,
@@ -530,7 +627,7 @@ public final class InlineTranslationOverlay {
             guiGraphics.fill(segX, barY, segX + segW, barY + 2, 0xFF56D39A);
         }
 
-        // 5行目: 操作ボタン群（保存 / 翻訳 / リセット / 閉じる）+ 右上 ⚙
+        // 5行目: 操作ボタン群（保存 / 翻訳 / リセット / 閉じる）+ 右上 ⚙ + 複数キー時の < >
         for (Button button : this.buttons) {
             button.render(guiGraphics, mouseX, mouseY, partialTick);
         }
@@ -588,11 +685,16 @@ public final class InlineTranslationOverlay {
             event.setCanceled(true);
             return;
         }
+        if (keyCode == GLFW.GLFW_KEY_TAB && hasMultipleKeys()) {
+            boolean shift = (event.getModifiers() & GLFW.GLFW_MOD_SHIFT) != 0;
+            switchKey(shift ? -1 : 1);
+            event.setCanceled(true);
+            return;
+        }
 
         if (this.translationInput != null) {
             this.translationInput.keyPressed(keyCode, event.getScanCode(), event.getModifiers());
         }
-        // インベントリを閉じる 'E' 等のホットキーへ伝播しないよう常にキャンセル
         event.setCanceled(true);
     }
 
@@ -622,7 +724,6 @@ public final class InlineTranslationOverlay {
         double mouseY = event.getMouseY();
         int button = event.getButton();
 
-        // 1. 外周エッジ上ならリサイズ開始（左クリック）
         int edges = detectResizeEdges(mouseX, mouseY);
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && edges != 0) {
             this.resizeEdges = edges;
@@ -646,7 +747,6 @@ public final class InlineTranslationOverlay {
             return;
         }
 
-        // 2. テキストボックス・ボタンのクリック処理
         if (this.translationInput != null && this.translationInput.mouseClicked(mouseX, mouseY, button)) {
             this.translationInput.setFocused(true);
             event.setCanceled(true);
@@ -660,7 +760,6 @@ public final class InlineTranslationOverlay {
             }
         }
 
-        // 3. パネル内の空き領域（ヘッダー等）を左クリックでドラッグ移動開始
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             this.draggingMove = true;
             this.resizeEdges = 0;
@@ -744,6 +843,25 @@ public final class InlineTranslationOverlay {
         if (this.draggingMove || this.resizeEdges != 0) {
             this.draggingMove = false;
             this.resizeEdges = 0;
+            event.setCanceled(true);
+        }
+    }
+
+    private void handleMouseScrolled(ScreenEvent.MouseScrolled.Pre event) {
+        if (!active || event.getScreen() != hostScreen) {
+            return;
+        }
+        double mouseX = event.getMouseX();
+        double mouseY = event.getMouseY();
+        boolean inside = mouseX >= panelX && mouseX <= panelX + panelWidth
+                && mouseY >= panelY && mouseY <= panelY + panelHeight;
+        if (inside && hasMultipleKeys()) {
+            double deltaY = event.getScrollDeltaY();
+            if (deltaY > 0) {
+                switchKey(-1);
+            } else if (deltaY < 0) {
+                switchKey(1);
+            }
             event.setCanceled(true);
         }
     }
