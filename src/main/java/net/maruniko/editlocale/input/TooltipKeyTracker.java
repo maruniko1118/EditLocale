@@ -14,13 +14,14 @@ import net.minecraft.world.item.TooltipFlag;
 import net.neoforged.neoforge.client.event.RenderTooltipEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
 /**
- * 画面上に描画されているツールチップから ItemStack および翻訳キー一覧を自動捕捉するトラッカー。
+ * 画面上に描画されているツールチップから ItemStack・翻訳キー一覧・プレビュー用テキスト行を自動捕捉するトラッカー。
  * RenderTooltipEvent.GatherComponents を利用することで、バニラ/MODインベントリだけでなく
  * JEI・EMI・REI やアイテム以外のGUIツールチップ、さらに Shift 押下で展開される詳細ツールチップにも対応する。
  */
@@ -35,7 +36,12 @@ public final class TooltipKeyTracker {
     private TooltipKeyTracker() {
     }
 
-    public record TooltipSnapshot(ItemStack itemStack, List<String> translationKeys, long capturedAtMillis) {
+    public record TooltipSnapshot(
+            ItemStack itemStack,
+            List<String> translationKeys,
+            List<FormattedText> previewLines,
+            long capturedAtMillis
+    ) {
     }
 
     public static void onGatherTooltipComponents(RenderTooltipEvent.GatherComponents event) {
@@ -70,6 +76,7 @@ public final class TooltipKeyTracker {
     private void capture(ItemStack itemStack, List<Either<FormattedText, TooltipComponent>> elements) {
         long now = Util.getMillis();
         Set<String> keys = new LinkedHashSet<>();
+        List<FormattedText> lines = new ArrayList<>();
 
         ItemStack stackCopy = (itemStack != null && !itemStack.isEmpty()) ? itemStack.copy() : ItemStack.EMPTY;
         if (!stackCopy.isEmpty()) {
@@ -78,6 +85,7 @@ public final class TooltipKeyTracker {
 
         for (Either<FormattedText, TooltipComponent> element : elements) {
             element.left().ifPresent(formattedText -> {
+                lines.add(formattedText);
                 if (formattedText instanceof Component component) {
                     collectKeys(component, keys);
                 }
@@ -88,7 +96,7 @@ public final class TooltipKeyTracker {
             return;
         }
 
-        // 同一アイテムの直近スナップショットがあればキーをマージ（Shift押下で開いた詳細ツールチップのキーを保持）
+        // 同一アイテムの直近スナップショットがあればキーをマージ（Shift押下で開いた詳細ツールチップを優先保持）
         TooltipSnapshot prev = this.lastSnapshot;
         if (prev != null
                 && !stackCopy.isEmpty()
@@ -97,22 +105,27 @@ public final class TooltipKeyTracker {
                 && ItemStack.isSameItemSameComponents(stackCopy, prev.itemStack())) {
             Set<String> merged = new LinkedHashSet<>(prev.translationKeys());
             merged.addAll(keys);
-            this.lastSnapshot = new TooltipSnapshot(stackCopy, List.copyOf(merged), now);
+            List<FormattedText> bestLines = lines.size() >= prev.previewLines().size()
+                    ? List.copyOf(lines)
+                    : prev.previewLines();
+            this.lastSnapshot = new TooltipSnapshot(stackCopy, List.copyOf(merged), bestLines, now);
             return;
         }
 
-        this.lastSnapshot = new TooltipSnapshot(stackCopy, List.copyOf(keys), now);
+        this.lastSnapshot = new TooltipSnapshot(stackCopy, List.copyOf(keys), List.copyOf(lines), now);
     }
 
     /**
-     * スロットから直接取得した ItemStack に対し、アイテム名およびツールチップ行の全翻訳キーを抽出するフォールバック。
+     * スロットから直接取得した ItemStack に対し、アイテム名およびツールチップ行の全翻訳キーとプレビュー行を抽出するフォールバック。
      */
-    public static List<String> extractKeysFromItemStack(Minecraft mc, ItemStack stack) {
+    public static TooltipSnapshot captureFromItemStack(Minecraft mc, ItemStack stack) {
         Set<String> keys = new LinkedHashSet<>();
+        List<FormattedText> previewLines = new ArrayList<>();
         if (stack == null || stack.isEmpty()) {
-            return List.of();
+            return new TooltipSnapshot(ItemStack.EMPTY, List.of(), List.of(), Util.getMillis());
         }
-        addIfValid(keys, stack.getDescriptionId());
+        ItemStack copy = stack.copy();
+        addIfValid(keys, copy.getDescriptionId());
 
         try {
             Item.TooltipContext context = mc.level != null
@@ -121,14 +134,15 @@ public final class TooltipKeyTracker {
             TooltipFlag flag = mc.options.advancedItemTooltips
                     ? TooltipFlag.Default.ADVANCED
                     : TooltipFlag.Default.NORMAL;
-            List<Component> lines = stack.getTooltipLines(context, mc.player, flag);
+            List<Component> lines = copy.getTooltipLines(context, mc.player, flag);
             for (Component line : lines) {
+                previewLines.add(line);
                 collectKeys(line, keys);
             }
         } catch (Exception ignored) {
-            // ツールチップ生成に失敗しても最低限アイテム本体のキーは返す
+            previewLines.add(Component.translatable(copy.getDescriptionId()));
         }
-        return List.copyOf(keys);
+        return new TooltipSnapshot(copy, List.copyOf(keys), List.copyOf(previewLines), Util.getMillis());
     }
 
     private static void collectKeys(Component component, Set<String> out) {

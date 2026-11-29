@@ -69,26 +69,34 @@ public final class HoverTranslateHandler {
                     screen,
                     snap.itemStack(),
                     snap.translationKeys(),
+                    snap.previewLines(),
                     anchor[0],
                     anchor[1]
             );
             return;
         }
 
-        // 2. フォールバック: スロット上のホバーアイテムから直接キー一覧を抽出
+        // 2. フォールバック: スロット上のホバーアイテムから直接キー一覧・プレビュー行を抽出
         Optional<ItemStack> hoveredItem = findHoveredItem(screen);
         if (hoveredItem.isEmpty()) {
             return;
         }
 
-        ItemStack stackCopy = hoveredItem.get().copy();
-        List<String> keys = TooltipKeyTracker.extractKeysFromItemStack(mc, stackCopy);
-        if (keys.isEmpty()) {
+        TooltipKeyTracker.TooltipSnapshot fallbackSnap =
+                TooltipKeyTracker.captureFromItemStack(mc, hoveredItem.get());
+        if (fallbackSnap.translationKeys().isEmpty()) {
             return;
         }
 
         event.setCanceled(true);
-        InlineTranslationOverlay.INSTANCE.open(screen, stackCopy, keys, anchor[0], anchor[1]);
+        InlineTranslationOverlay.INSTANCE.open(
+                screen,
+                fallbackSnap.itemStack(),
+                fallbackSnap.translationKeys(),
+                fallbackSnap.previewLines(),
+                anchor[0],
+                anchor[1]
+        );
     }
 
     /**

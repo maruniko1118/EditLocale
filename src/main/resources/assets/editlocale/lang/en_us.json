@@ -3,6 +3,8 @@
   "key.editlocale.translate_item": "Translate / Edit Hovered Item",
   "screen.editlocale.edit.title": "EditLocale - Item Translation",
   "screen.editlocale.edit.open_settings": "Open EditLocale Settings",
+  "screen.editlocale.edit.preview": "Preview",
+  "screen.editlocale.edit.toggle_preview": "Toggle Tooltip Preview",
   "screen.editlocale.edit.base_english": "Base (en_us): %s",
   "screen.editlocale.edit.current_translation": "Current: %s",
   "screen.editlocale.edit.unregistered_label": "(Unregistered)",

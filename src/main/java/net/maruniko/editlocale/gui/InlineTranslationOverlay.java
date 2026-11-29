@@ -15,6 +15,9 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FormattedText;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
@@ -24,15 +27,18 @@ import org.lwjgl.glfw.GLFW;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletionException;
 
 /**
  * インベントリ等の画面を開いたまま、アイテム横にツールチップ風の編集オーバーレイを重ねて表示するコントローラ。
- * - ヘッダー: アイコン / アイテム名 / アイテムID / 設定(⚙) / 閉じる(×)
+ * - ヘッダー: アイコン / アイテム名 / アイテムID / [P](プレビュー切替) [⚙](設定) [×](閉じる)
  * - メイン項目: 英語名（自動折り返し） + 自動改行拡張テキストボックス（文字数制限表示なし） + [翻訳] [リセット]
  * - サブ項目(複数キー時): ドロップダウン枠（全翻訳済み=緑矢印 / 未翻訳あり=オレンジ矢印）＋ 枠外に件数 (1/N)
  *   ドロップダウン展開時はオーバーレイ全体の高さを自動拡張し、必要に応じてクリック＆ドラッグ操作可能なスクロールバーを表示
+ * - プレビュー別枠: オーバーレイの横（右、狭ければ左）に保存前の編集内容を反映したツールチップをリアルタイム表示
  * - フッター: 左下 modId / 右下 [保存]
  * - ドラッグ移動・外周エッジリサイズに対応
  */
@@ -55,6 +61,8 @@ public final class InlineTranslationOverlay {
     private static final int DROPDOWN_SCROLLBAR_W = 6;
     private static final int MAX_DROPDOWN_VIEW_H = 120;
     private static final int STATUS_LINE_HEIGHT = 10;
+    private static final int PREVIEW_GAP = 6;
+    private static final int PREVIEW_MAX_WIDTH = 220;
 
     private static final int COLOR_TRANSLATED_BAR = 0xFF56D39A;   // 緑
     private static final int COLOR_UNTRANSLATED_BAR = 0xFFFFA94D; // オレンジ
@@ -72,7 +80,6 @@ public final class InlineTranslationOverlay {
         String draftText;
         boolean translating;
 
-        // ドロップダウン描画用キャッシュ
         int dropdownRelY;
         int dropdownRowH;
         List<FormattedCharSequence> dropdownWrappedLabel = List.of();
@@ -97,11 +104,19 @@ public final class InlineTranslationOverlay {
 
     private KeyEntry primaryEntry;
     private final List<KeyEntry> subEntries = new ArrayList<>();
+    private List<FormattedText> previewSourceLines = List.of();
     private int selectedSubIndex = 0;
     private boolean dropdownOpen = false;
     private int dropdownScrollOffset = 0;
     private int dropdownTotalContentH = 0;
     private int dropdownViewH = 0;
+
+    // プレビュー表示状態（セッション中維持）
+    private boolean previewEnabled = true;
+    private int lastPreviewX;
+    private int lastPreviewY;
+    private int lastPreviewW;
+    private int lastPreviewH;
 
     // フォーカス対象: 0 = メイン入力欄, 1 = サブ入力欄
     private int activeInputSlot = 0;
@@ -128,6 +143,7 @@ public final class InlineTranslationOverlay {
     private int dragStartScroll;
 
     // ウィジェット
+    private Button previewButton;
     private Button settingsButton;
     private Button closeXButton;
     private Button saveButton;
@@ -169,10 +185,17 @@ public final class InlineTranslationOverlay {
         List<String> keys = (stack != null && !stack.isEmpty())
                 ? List.of(stack.getDescriptionId())
                 : List.of();
-        open(screen, stack, keys, anchorX, anchorY);
+        open(screen, stack, keys, List.of(), anchorX, anchorY);
     }
 
-    public void open(Screen screen, ItemStack stack, List<String> translationKeys, int anchorX, int anchorY) {
+    public void open(
+            Screen screen,
+            ItemStack stack,
+            List<String> translationKeys,
+            List<FormattedText> previewLines,
+            int anchorX,
+            int anchorY
+    ) {
         if (translationKeys == null || translationKeys.isEmpty()) {
             return;
         }
@@ -187,10 +210,22 @@ public final class InlineTranslationOverlay {
         for (int i = 1; i < translationKeys.size(); i++) {
             this.subEntries.add(new KeyEntry(translationKeys.get(i)));
         }
+        if (previewLines != null && !previewLines.isEmpty()) {
+            this.previewSourceLines = List.copyOf(previewLines);
+        } else {
+            List<FormattedText> fallback = new ArrayList<>();
+            for (String key : translationKeys) {
+                fallback.add(Component.translatable(key));
+            }
+            this.previewSourceLines = List.copyOf(fallback);
+        }
+
         this.selectedSubIndex = 0;
         this.dropdownOpen = false;
         this.dropdownScrollOffset = 0;
         this.activeInputSlot = 0;
+        this.lastPreviewW = 0;
+        this.lastPreviewH = 0;
 
         resolveItemAndModIds();
 
@@ -233,6 +268,7 @@ public final class InlineTranslationOverlay {
     }
 
     public void close() {
+        TranslationOverlayStore.INSTANCE.clearPreviewOverrides();
         this.active = false;
         this.draggingMove = false;
         this.draggingScrollbar = false;
@@ -242,9 +278,12 @@ public final class InlineTranslationOverlay {
         this.targetStack = ItemStack.EMPTY;
         this.primaryEntry = null;
         this.subEntries.clear();
+        this.previewSourceLines = List.of();
         this.primaryInput = null;
         this.subInput = null;
         this.statusMessage = "";
+        this.lastPreviewW = 0;
+        this.lastPreviewH = 0;
     }
 
     private void resolveItemAndModIds() {
@@ -305,6 +344,17 @@ public final class InlineTranslationOverlay {
     }
 
     private void createWidgets(Font font) {
+        this.previewButton = Button.builder(Component.literal("P"), btn -> {
+                    this.previewEnabled = !this.previewEnabled;
+                    if (!this.previewEnabled) {
+                        this.lastPreviewW = 0;
+                        this.lastPreviewH = 0;
+                    }
+                })
+                .bounds(0, 0, 16, 16)
+                .tooltip(Tooltip.create(Component.translatable("screen.editlocale.edit.toggle_preview")))
+                .build();
+
         this.settingsButton = Button.builder(Component.literal("⚙"), btn -> openConfigScreen())
                 .bounds(0, 0, 16, 16)
                 .tooltip(Tooltip.create(Component.translatable("screen.editlocale.edit.open_settings")))
@@ -367,9 +417,6 @@ public final class InlineTranslationOverlay {
         updateAllButtonStates();
     }
 
-    /**
-     * 文字数制限カウンターを表示させないため setCharacterLimit を呼ばずに MultiLineEditBox を生成する。
-     */
     private MultiLineEditBox createMultiLineInput(Font font, KeyEntry entry, int width, int height, boolean isPrimary) {
         MultiLineEditBox box = new MultiLineEditBox(
                 font, 0, 0, width, height,
@@ -434,7 +481,6 @@ public final class InlineTranslationOverlay {
             if (lines.isEmpty()) {
                 lines = List.of(FormattedCharSequence.EMPTY);
             }
-            // 長文も折り返し（1項目最大3行）で読みやすく表示
             if (lines.size() > 3) {
                 lines = lines.subList(0, 3);
             }
@@ -456,9 +502,9 @@ public final class InlineTranslationOverlay {
         }
         this.primaryInputHeight = computeInputHeight(font, this.primaryEntry.draftText, inputW);
 
-        int y = PADDING + 22 + 4; // header + divider
-        y += this.wrappedPrimaryEnglish.size() * LINE_HEIGHT + 2; // 英語名（全文折り返し）
-        y += Math.max(this.primaryInputHeight, 18) + 6; // メイン入力行 + 余白
+        int y = PADDING + 22 + 4;
+        y += this.wrappedPrimaryEnglish.size() * LINE_HEIGHT + 2;
+        y += Math.max(this.primaryInputHeight, 18) + 6;
 
         if (hasSubEntries()) {
             KeyEntry sub = getSelectedSubEntry();
@@ -468,12 +514,12 @@ public final class InlineTranslationOverlay {
             }
             this.subInputHeight = computeInputHeight(font, sub.draftText, inputW);
 
-            y += DROPDOWN_HEADER_H + 3; // ドロップダウンヘッダー
-            y += this.wrappedSubEnglish.size() * LINE_HEIGHT + 2; // 選択中サブ英語原文（全文折り返し）
-            y += Math.max(this.subInputHeight, 18) + 6; // サブ入力行 + 余白
+            y += DROPDOWN_HEADER_H + 3;
+            y += this.wrappedSubEnglish.size() * LINE_HEIGHT + 2;
+            y += Math.max(this.subInputHeight, 18) + 6;
         }
 
-        y += 18 + PADDING; // フッター (modId + 保存)
+        y += 18 + PADDING;
         if (statusLines > 0) {
             y += 3 + statusLines * STATUS_LINE_HEIGHT;
         }
@@ -521,7 +567,6 @@ public final class InlineTranslationOverlay {
             this.panelHeight = Math.min(requiredH, maxScreenH);
         }
 
-        // ユーザーが縦リサイズして余裕がある場合はドロップダウン表示領域にも配分
         if (this.dropdownOpen && hasSubEntries()) {
             int baseH = computeBaseHeightWithoutDropdown(font, getStatusLineCount());
             int extraForDropdown = Math.max(36, this.panelHeight - baseH - 4);
@@ -563,12 +608,18 @@ public final class InlineTranslationOverlay {
 
         int contentX = this.panelX + PADDING;
 
-        // 右上: ⚙ と ×
+        // 右上: [P] [⚙] [×]
+        int rightBtnX = this.panelX + this.panelWidth - PADDING - 16;
         if (this.closeXButton != null) {
-            this.closeXButton.setPosition(this.panelX + this.panelWidth - PADDING - 16, this.panelY + PADDING);
+            this.closeXButton.setPosition(rightBtnX, this.panelY + PADDING);
         }
+        rightBtnX -= 18;
         if (this.settingsButton != null) {
-            this.settingsButton.setPosition(this.panelX + this.panelWidth - PADDING - 16 - 2 - 16, this.panelY + PADDING);
+            this.settingsButton.setPosition(rightBtnX, this.panelY + PADDING);
+        }
+        rightBtnX -= 18;
+        if (this.previewButton != null) {
+            this.previewButton.setPosition(rightBtnX, this.panelY + PADDING);
         }
 
         // メイン項目
@@ -588,7 +639,7 @@ public final class InlineTranslationOverlay {
 
         int cursorY = this.primaryInputY + Math.max(this.primaryInputHeight, 18) + 6;
 
-        // サブ項目（ドロップダウン + 展開時はパネル内リスト + 選択中英語原文 + 入力欄）
+        // サブ項目
         if (hasSubEntries()) {
             this.dropdownHeaderY = cursorY;
             cursorY = this.dropdownHeaderY + DROPDOWN_HEADER_H + 3;
@@ -910,6 +961,12 @@ public final class InlineTranslationOverlay {
         return mouseX >= sx0 - 1 && mouseX <= sx1 + 1 && mouseY >= sy0 && mouseY <= sy1;
     }
 
+    private boolean isInPreviewBox(double mouseX, double mouseY) {
+        return this.previewEnabled && this.lastPreviewW > 0 && this.lastPreviewH > 0
+                && mouseX >= this.lastPreviewX && mouseX <= this.lastPreviewX + this.lastPreviewW
+                && mouseY >= this.lastPreviewY && mouseY <= this.lastPreviewY + this.lastPreviewH;
+    }
+
     private void jumpScrollbarTo(double mouseY) {
         int trackY = getScrollbarTrackY0();
         int trackH = getScrollbarTrackH();
@@ -939,6 +996,152 @@ public final class InlineTranslationOverlay {
             }
         }
         return -1;
+    }
+
+    // ===== ライブプレビュー用の Component 再構築（TranslatableContents キャッシュをバイパス） =====
+
+    private FormattedText rebuildFormattedTextForPreview(FormattedText source) {
+        if (source instanceof Component component) {
+            return rebuildComponentForPreview(component);
+        }
+        return source;
+    }
+
+    private MutableComponent rebuildComponentForPreview(Component component) {
+        MutableComponent rebuilt;
+        if (component.getContents() instanceof TranslatableContents tc) {
+            Object[] origArgs = tc.getArgs();
+            Object[] newArgs = new Object[origArgs.length];
+            for (int i = 0; i < origArgs.length; i++) {
+                if (origArgs[i] instanceof Component argComp) {
+                    newArgs[i] = rebuildComponentForPreview(argComp);
+                } else {
+                    newArgs[i] = origArgs[i];
+                }
+            }
+            rebuilt = tc.getFallback() != null
+                    ? Component.translatableWithFallback(tc.getKey(), tc.getFallback(), newArgs)
+                    : Component.translatable(tc.getKey(), newArgs);
+            rebuilt.setStyle(component.getStyle());
+        } else {
+            rebuilt = component.plainCopy();
+        }
+        for (Component sibling : component.getSiblings()) {
+            rebuilt.append(rebuildComponentForPreview(sibling));
+        }
+        return rebuilt;
+    }
+
+    private Map<String, String> collectDraftPreviewMap() {
+        Map<String, String> map = new HashMap<>();
+        if (this.primaryEntry != null && !this.primaryEntry.draftText.trim().isEmpty()) {
+            map.put(this.primaryEntry.key, this.primaryEntry.draftText);
+        }
+        for (KeyEntry entry : this.subEntries) {
+            if (!entry.draftText.trim().isEmpty()) {
+                map.put(entry.key, entry.draftText);
+            }
+        }
+        return map;
+    }
+
+    private void renderPreviewPanel(GuiGraphics guiGraphics, Font font) {
+        if (!this.previewEnabled || this.hostScreen == null || this.previewSourceLines.isEmpty()) {
+            this.lastPreviewW = 0;
+            this.lastPreviewH = 0;
+            return;
+        }
+
+        int screenW = this.hostScreen.width;
+        int screenH = this.hostScreen.height;
+
+        int rightSpace = screenW - (this.panelX + this.panelWidth + PREVIEW_GAP) - 6;
+        int leftSpace = this.panelX - PREVIEW_GAP - 6;
+        boolean placeRight = rightSpace >= 100 || rightSpace >= leftSpace;
+        int availW = placeRight ? rightSpace : leftSpace;
+        if (availW < 72) {
+            this.lastPreviewW = 0;
+            this.lastPreviewH = 0;
+            return;
+        }
+
+        int maxBoxW = Math.min(PREVIEW_MAX_WIDTH, availW);
+        int maxTextW = Math.max(48, maxBoxW - PADDING * 2);
+
+        List<FormattedCharSequence> renderedLines = new ArrayList<>();
+        int maxLineW = font.width(Component.translatable("screen.editlocale.edit.preview"));
+
+        // 編集中の一時訳語を適用した状態で Component を再構築・折り返し解決（描画直後に必ずクリア）
+        TranslationOverlayStore.INSTANCE.setPreviewOverrides(collectDraftPreviewMap());
+        try {
+            for (FormattedText src : this.previewSourceLines) {
+                FormattedText live = rebuildFormattedTextForPreview(src);
+                List<FormattedCharSequence> wrapped = font.split(live, maxTextW);
+                if (wrapped.isEmpty()) {
+                    renderedLines.add(FormattedCharSequence.EMPTY);
+                } else {
+                    for (FormattedCharSequence seq : wrapped) {
+                        renderedLines.add(seq);
+                        maxLineW = Math.max(maxLineW, font.width(seq));
+                    }
+                }
+            }
+        } finally {
+            TranslationOverlayStore.INSTANCE.clearPreviewOverrides();
+        }
+
+        int boxW = Math.min(maxBoxW, Math.max(84, maxLineW + PADDING * 2));
+        int headerH = 12;
+        int contentH = Math.max(1, renderedLines.size()) * 10;
+        int boxH = Math.min(screenH - 12, PADDING + headerH + 3 + contentH + PADDING);
+
+        int px = placeRight
+                ? this.panelX + this.panelWidth + PREVIEW_GAP
+                : this.panelX - PREVIEW_GAP - boxW;
+        px = Math.max(6, Math.min(px, screenW - boxW - 6));
+
+        int py = this.panelY;
+        if (py + boxH > screenH - 6) {
+            py = Math.max(6, screenH - boxH - 6);
+        }
+
+        this.lastPreviewX = px;
+        this.lastPreviewY = py;
+        this.lastPreviewW = boxW;
+        this.lastPreviewH = boxH;
+
+        int x0 = px;
+        int y0 = py;
+        int x1 = px + boxW;
+        int y1 = py + boxH;
+
+        // 本物の Minecraft ツールチップと同じ外観で別枠描画
+        guiGraphics.fill(x0 - 1, y0, x1 + 1, y1, 0xF0100010);
+        guiGraphics.fill(x0, y0 - 1, x1, y1 + 1, 0xF0100010);
+        guiGraphics.fillGradient(x0, y0, x1, y0 + 1, 0xFF5000FF, 0xFF5000FF);
+        guiGraphics.fillGradient(x0, y1 - 1, x1, y1, 0xFF28007F, 0xFF28007F);
+        guiGraphics.fillGradient(x0, y0, x0 + 1, y1, 0xFF5000FF, 0xFF28007F);
+        guiGraphics.fillGradient(x1 - 1, y0, x1, y1, 0xFF5000FF, 0xFF28007F);
+
+        guiGraphics.drawString(
+                font,
+                Component.translatable("screen.editlocale.edit.preview"),
+                x0 + PADDING,
+                y0 + PADDING,
+                COLOR_TRANSLATED_BAR,
+                false
+        );
+        int divY = y0 + PADDING + 10;
+        guiGraphics.fill(x0 + PADDING, divY, x1 - PADDING, divY + 1, 0x40A0A8C0);
+
+        int lineY = divY + 4;
+        for (int i = 0; i < renderedLines.size(); i++) {
+            if (lineY + 10 > y1 - 3) {
+                break;
+            }
+            guiGraphics.drawString(font, renderedLines.get(i), x0 + PADDING, lineY, 0xFFFFFF, true);
+            lineY += 10;
+        }
     }
 
     // ===== Event Handlers =====
@@ -1004,7 +1207,6 @@ public final class InlineTranslationOverlay {
         int x1 = panelX + panelWidth;
         int y1 = panelY + panelHeight;
 
-        // Minecraft ツールチップ風のダーク背景 + 紫枠グラデーション（リサイズ対象エッジはハイライト）
         guiGraphics.fill(x0 - 1, y0, x1 + 1, y1, 0xF0100010);
         guiGraphics.fill(x0, y0 - 1, x1, y1 + 1, 0xF0100010);
 
@@ -1033,7 +1235,6 @@ public final class InlineTranslationOverlay {
             guiGraphics.fill(x1 - 2, y0, x1, y1, 0xCC7CC4FF);
         }
 
-        // 右下コーナーのリサイズグリップ
         int gripColor = hoverEdges != 0 ? 0xFF7CC4FF : 0x808E92A4;
         guiGraphics.fill(x1 - 5, y1 - 2, x1 - 2, y1 - 1, gripColor);
         guiGraphics.fill(x1 - 2, y1 - 5, x1 - 1, y1 - 2, gripColor);
@@ -1042,13 +1243,13 @@ public final class InlineTranslationOverlay {
         int innerW = getInnerWidth();
         int inputW = getInputWidth();
 
-        // ===== ヘッダー（アイコン / アイテム名 / アイテムID / [⚙] [×]） =====
+        // ===== ヘッダー（アイコン / アイテム名 / アイテムID / [P] [⚙] [×]） =====
         boolean hasItemIcon = !targetStack.isEmpty();
         if (hasItemIcon) {
             guiGraphics.renderItem(targetStack, contentX, y0 + PADDING + 2);
         }
         int textX = hasItemIcon ? contentX + 20 : contentX;
-        int headerMaxW = Math.max(30, innerW - (hasItemIcon ? 20 : 0) - 38);
+        int headerMaxW = Math.max(30, innerW - (hasItemIcon ? 20 : 0) - 56);
 
         String displayName = !this.primaryEntry.draftText.isBlank()
                 ? this.primaryEntry.draftText
@@ -1057,6 +1258,14 @@ public final class InlineTranslationOverlay {
         guiGraphics.drawString(font, truncate(font, displayName, headerMaxW), textX, y0 + PADDING + 1, nameColor, false);
         guiGraphics.drawString(font, truncate(font, this.itemIdDisplay, headerMaxW), textX, y0 + PADDING + 11, 0x8E92A4, false);
 
+        if (this.previewButton != null) {
+            this.previewButton.render(guiGraphics, mouseX, mouseY, partialTick);
+            if (this.previewEnabled) {
+                int bx = this.previewButton.getX();
+                int by = this.previewButton.getY();
+                guiGraphics.fill(bx + 1, by + 14, bx + 15, by + 15, COLOR_TRANSLATED_BAR);
+            }
+        }
         if (this.settingsButton != null) {
             this.settingsButton.render(guiGraphics, mouseX, mouseY, partialTick);
         }
@@ -1066,7 +1275,7 @@ public final class InlineTranslationOverlay {
 
         guiGraphics.fill(contentX, y0 + PADDING + 22, x1 - PADDING, y0 + PADDING + 23, 0x40A0A8C0);
 
-        // ===== メイン項目（英語名（自動折り返し） + テキストボックス + [翻訳] [リセット]） =====
+        // ===== メイン項目 =====
         int enY = this.primaryEnglishY;
         for (FormattedCharSequence line : this.wrappedPrimaryEnglish) {
             guiGraphics.drawString(font, line, contentX, enY, 0xA8C7FA, false);
@@ -1086,7 +1295,7 @@ public final class InlineTranslationOverlay {
             renderLoadingBar(guiGraphics, contentX, this.primaryInput.getY() + this.primaryInput.getHeight() + 1, inputW);
         }
 
-        // ===== サブ項目（ドロップダウン枠 + 枠外に 1/N + 展開リスト + 選択中英語原文 + 入力欄） =====
+        // ===== サブ項目 =====
         if (hasSubEntries()) {
             KeyEntry sub = getSelectedSubEntry();
             int ddX0 = contentX;
@@ -1098,12 +1307,10 @@ public final class InlineTranslationOverlay {
             guiGraphics.fill(ddX0, ddY0, ddX1, ddY1, ddHover ? 0x60384260 : 0x50222638);
             guiGraphics.renderOutline(ddX0, ddY0, ddX1 - ddX0, DROPDOWN_HEADER_H, this.dropdownOpen ? 0xFF7CC4FF : 0xFF4A5068);
 
-            // ドロップダウン矢印: 全サブキー翻訳済みなら緑、未翻訳が1つでもあればオレンジ
             int arrowColor = areAllSubEntriesTranslated() ? COLOR_TRANSLATED_BAR : COLOR_UNTRANSLATED_BAR;
             String arrow = this.dropdownOpen ? "▼" : "▶";
             guiGraphics.drawString(font, arrow, ddX0 + 4, ddY0 + 4, arrowColor, false);
 
-            // ドロップダウン内のラベル（件数は枠外へ配置したためテキストのみ）
             String ddLabel = !sub.draftText.isBlank() ? sub.draftText : sub.baseEnglish;
             guiGraphics.drawString(
                     font,
@@ -1114,11 +1321,9 @@ public final class InlineTranslationOverlay {
                     false
             );
 
-            // 選択中サブキーの右端ステータス縦バー
             int subStatusColor = sub.isEffectivelyTranslated() ? COLOR_TRANSLATED_BAR : COLOR_UNTRANSLATED_BAR;
             guiGraphics.fill(ddX1 - 4, ddY0 + 2, ddX1 - 2, ddY1 - 2, subStatusColor);
 
-            // ドロップダウンの外側（右横）に件数カウンター (1/N) を配置
             String counterText = getSubCounterText();
             guiGraphics.drawString(
                     font,
@@ -1129,19 +1334,16 @@ public final class InlineTranslationOverlay {
                     false
             );
 
-            // ドロップダウン展開リスト（パネル内に収まり、オーバーレイ自体が自動拡張される）
             if (this.dropdownOpen && this.dropdownViewH > 0) {
                 renderInlineDropdownList(guiGraphics, font, mouseX, mouseY);
             }
 
-            // 選択中サブキーの英語原文（長文時は改行・折り返し）
             int subEnY = this.subEnglishY;
             for (FormattedCharSequence line : this.wrappedSubEnglish) {
                 guiGraphics.drawString(font, line, contentX, subEnY, 0xA8C7FA, false);
                 subEnY += LINE_HEIGHT;
             }
 
-            // サブ入力欄とボタン
             if (this.subInput != null) {
                 this.subInput.render(guiGraphics, mouseX, mouseY, partialTick);
             }
@@ -1156,7 +1358,7 @@ public final class InlineTranslationOverlay {
             }
         }
 
-        // ===== フッター（左下 modId / 右下 [保存]） =====
+        // ===== フッター =====
         guiGraphics.drawString(
                 font,
                 truncate(font, this.modIdDisplay, Math.max(40, innerW - 60)),
@@ -1188,6 +1390,9 @@ public final class InlineTranslationOverlay {
                 lineY += STATUS_LINE_HEIGHT;
             }
         }
+
+        // ===== 横の別枠プレビュー（ON時） =====
+        renderPreviewPanel(guiGraphics, font);
 
         guiGraphics.pose().popPose();
     }
@@ -1231,7 +1436,6 @@ public final class InlineTranslationOverlay {
                 lineY += LINE_HEIGHT;
             }
 
-            // 右側の縦バー（|）：翻訳済みは緑、未翻訳はオレンジ
             int barColor = entry.isEffectivelyTranslated() ? COLOR_TRANSLATED_BAR : COLOR_UNTRANSLATED_BAR;
             guiGraphics.fill(rightBarX0, rowTop + 2, rightBarX1, rowBottom - 2, barColor);
 
@@ -1241,7 +1445,6 @@ public final class InlineTranslationOverlay {
         }
         guiGraphics.disableScissor();
 
-        // クリック＆ドラッグ操作可能なスクロールバー
         if (scrollable) {
             int sx0 = getScrollbarX0();
             int sx1 = sx0 + DROPDOWN_SCROLLBAR_W;
@@ -1350,6 +1553,12 @@ public final class InlineTranslationOverlay {
             return;
         }
 
+        // プレビュー別枠上のクリックはオーバーレイを閉じずに消費する
+        if (isInPreviewBox(mouseX, mouseY)) {
+            event.setCanceled(true);
+            return;
+        }
+
         boolean inside = mouseX >= panelX && mouseX <= panelX + panelWidth
                 && mouseY >= panelY && mouseY <= panelY + panelHeight;
 
@@ -1382,6 +1591,10 @@ public final class InlineTranslationOverlay {
         }
 
         // 3. ボタン類のクリック
+        if (this.previewButton != null && this.previewButton.mouseClicked(mouseX, mouseY, button)) {
+            event.setCanceled(true);
+            return;
+        }
         if (this.settingsButton != null && this.settingsButton.mouseClicked(mouseX, mouseY, button)) {
             event.setCanceled(true);
             return;
